@@ -32,6 +32,15 @@ Data is automatically loaded from and saved to `bus_data.csv`.
 
 For a new account, choose Student mode, then Register / Select student.
 
+## Bus timetable
+
+The live schedule comes from the supplied Kolej Kediaman Pagoh timetable:
+
+- Monday-Thursday: BAS 1 to BAS 6 use the `ISNIN-KHAMIS` departure times.
+- Friday: BAS 1 to BAS 5 use the `JUMAAH` departure times.
+- Route: Kolej Kediaman Pagoh to Masjid Haji Muhammad Yassin.
+- Saturday and Sunday: no timetable entries are supplied.
+
 ## 10-minute roleplay flow
 
 1. Student registers and views the schedule.

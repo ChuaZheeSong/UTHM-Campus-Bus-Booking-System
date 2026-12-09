@@ -76,21 +76,50 @@ void BusBookingSystem::seedData() {
 
     trips.clear();
     int id = 1001;
-    for (int hour = 7; hour <= 19; hour++) {
-        for (int minute = 0; minute < 60; minute += 30) {
-            if (hour == 19 && minute > 0) continue;
-            std::time_t departure = makeTime(year, month, day, hour, minute);
-            std::time_t arrival = departure + 25 * 60;
 
-            if (hour % 2 == 0) {
-                trips.push_back(BusTrip(id++, "KKTA to Main Campus",
-                                        "Kolej Kediaman Tunku Tun Aminah",
-                                        "UTHM Library / Main Campus",
+    struct ScheduleEntry { int hour; int minute; };
+    if (today->tm_wday >= 1 && today->tm_wday <= 4) {
+        const ScheduleEntry schedules[6][12] = {
+            {{7,30},{7,45},{8,0},{9,30},{10,15},{10,30},{11,15},{11,45},{13,15},{15,45},{17,15},{17,45}},
+            {{7,30},{7,45},{8,15},{9,45},{10,30},{11,45},{13,30},{14,0},{16,0},{17,15},{17,45},{0,0}},
+            {{7,30},{7,45},{8,30},{9,45},{10,45},{12,0},{13,30},{14,15},{16,0},{18,0},{0,0},{0,0}},
+            {{7,30},{7,45},{8,45},{10,0},{11,0},{12,30},{13,30},{14,45},{16,30},{17,30},{18,30},{0,0}},
+            {{7,30},{7,45},{10,0},{10,30},{11,15},{12,45},{13,45},{15,45},{17,0},{19,0},{0,0},{0,0}},
+            {{8,30},{9,30},{17,30},{18,30},{19,45},{20,15},{21,15},{22,30},{23,0},{0,0},{0,0},{0,0}}
+        };
+
+        for (int bus = 0; bus < 6; ++bus) {
+            for (int i = 0; i < 12; ++i) {
+                if (schedules[bus][i].hour == 0) continue;
+                int hour = schedules[bus][i].hour;
+                int minute = schedules[bus][i].minute;
+                std::time_t departure = makeTime(year, month, day, hour, minute);
+                std::time_t arrival = departure + 25 * 60;
+                trips.push_back(BusTrip(id++, "BAS " + std::to_string(bus + 1),
+                                        "Kolej Kediaman Pagoh",
+                                        "Masjid Haji Muhammad Yassin",
                                         departure, arrival, 40));
-            } else {
-                trips.push_back(BusTrip(id++, "KTDI to Main Campus",
-                                        "Kolej Tun Dr. Ismail",
-                                        "Arked / FKE Area",
+            }
+        }
+    } else if (today->tm_wday == 5) {
+        const ScheduleEntry schedules[5][10] = {
+            {{7,30},{7,45},{8,15},{10,15},{12,15},{14,30},{15,15},{16,30},{18,15},{0,0}},
+            {{7,30},{7,45},{8,30},{10,30},{12,15},{14,30},{15,45},{16,30},{18,45},{0,0}},
+            {{7,30},{7,45},{8,45},{10,45},{12,15},{14,30},{14,45},{16,30},{17,30},{19,0}},
+            {{7,30},{7,45},{9,15},{11,15},{12,15},{14,30},{16,30},{17,30},{19,0},{0,0}},
+            {{7,30},{7,45},{9,45},{11,45},{12,15},{14,30},{16,30},{17,30},{19,0},{0,0}}
+        };
+
+        for (int bus = 0; bus < 5; ++bus) {
+            for (int i = 0; i < 10; ++i) {
+                if (schedules[bus][i].hour == 0) continue;
+                int hour = schedules[bus][i].hour;
+                int minute = schedules[bus][i].minute;
+                std::time_t departure = makeTime(year, month, day, hour, minute);
+                std::time_t arrival = departure + 25 * 60;
+                trips.push_back(BusTrip(id++, "BAS " + std::to_string(bus + 1),
+                                        "Kolej Kediaman Pagoh",
+                                        "Masjid Haji Muhammad Yassin",
                                         departure, arrival, 40));
             }
         }

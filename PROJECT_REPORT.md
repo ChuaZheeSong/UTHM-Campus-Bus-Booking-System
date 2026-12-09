@@ -4,17 +4,17 @@
 
 This terminal application applies Object-Oriented Programming to UTHM campus bus reservations. It manages student accounts, scheduled trips, bus capacity, tickets, cancellations, no-show strikes, and temporary account locks.
 
-## 2. UTHM assumptions
+## 2. UTHM schedule and assumptions
 
-Because the instruction sheet does not provide an official timetable or stop list, the group should state these assumptions clearly during the report and presentation:
+The system uses the supplied official Pagoh bus timetable:
 
-- Residential pickup examples: Kolej Kediaman Tunku Tun Aminah (KKTA), Kolej Tun Dr. Ismail (KTDI), Kolej Tun Fatimah (KTF), and Kolej Tun Syed Nasir (KTSN).
-- Main-campus drop-off examples: UTHM Library, Arked, FKE/FPTP area, and Main Office.
-- Operating window: 07:00-19:00 daily.
-- Frequency: 30-minute intervals.
+- Pickup: Kolej Kediaman Pagoh.
+- Drop-off: Masjid Haji Muhammad Yassin.
+- Six buses operate Monday-Thursday according to the `ISNIN-KHAMIS` timetable.
+- Five buses operate Friday according to the `JUMAAH` timetable.
+- Saturday and Sunday have no scheduled trips in the supplied timetable.
 - Capacity: 40 passengers per bus.
-- Journey duration: 25 minutes per representative route.
-- The routes and times are representative academic-project assumptions and can be replaced with official UTHM information if supplied.
+- Journey duration: 25 minutes, used as an application assumption because the timetable lists departure times only.
 
 ## 3. OOP structure
 
