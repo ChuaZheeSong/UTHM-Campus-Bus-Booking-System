@@ -47,10 +47,8 @@ private:
 
 class DriverAdmin final : public User {
 public:
-    static const std::string& demonstrationPin();
     DriverAdmin();
     std::string role() const override;
-    bool authenticate(const std::string& pin) const;
 };
 
 struct Route {
@@ -143,6 +141,17 @@ private:
     std::filesystem::path directory_;
 };
 
+class SQLiteStorage {
+public:
+    explicit SQLiteStorage(std::filesystem::path location);
+    bool empty() const;
+    StoredData load() const;
+    void save(const StoredData& data) const;
+
+private:
+    std::filesystem::path databaseFile_;
+};
+
 class BusBookingSystem {
 public:
     explicit BusBookingSystem(const std::filesystem::path& dataDirectory = "data");
@@ -183,7 +192,7 @@ public:
 
 private:
     mutable std::mutex mutex_;
-    CSVStorage storage_;
+    SQLiteStorage storage_;
     std::vector<Route> routes_;
     std::vector<Student> students_;
     std::vector<Booking> bookings_;

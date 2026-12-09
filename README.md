@@ -1,22 +1,16 @@
-# UTHM Campus Bus Booking System
+# UTHM Pagoh Campus Bus Booking System
 
-A C++17 bus booking application for a course demonstration. It includes an interactive terminal program, a shared booking backend, a responsive GitHub Pages frontend, and a C++ HTTP API. The terminal program and API use the same CSV-backed domain logic.
+A C++17 terminal client and C++17 REST API for booking seats on the UTHM Pagoh campus bus. The API owns booking rules and writes persistent application state to SQLite; the terminal and static web frontend retrieve all live data from that API.
 
-## Important timetable note
+## Pagoh route and timetable
 
-The configured service is a **project scheduling assumption**, not a verified official UTHM Parit Raja timetable. It models four residential-college corridors, both directions, daily service from 07:00 through 22:00 at 20-minute intervals, and configurable journey durations of 10–25 minutes. Each trip has 40 seats shared across its campus stops. The campus locations and college names are project requirements; the departure frequency and service pattern have not been independently verified with UTHM.
+The configured route connects **Kolej Kediaman Pagoh** and **Masjid Haji Muhammad Yassin** in both directions. These are the Pagoh locations recovered from this project's earlier timetable.
 
-## Terminal application
+Departure times preserve the timetable in the repository history: Monday–Thursday and Friday have separate BAS 1–6 schedules; Friday includes the six 12:30 Solat Jumaat services. The original source listed one direction only, so the reverse-direction departures mirror those times as an explicit project assumption. Weekend service is not configured. Journey time is 25 minutes, a configurable demonstration assumption rather than a verified official duration. The source timetable has irregular intervals and includes 22:30 and 23:00 departures; it therefore takes precedence over a generic 20-minute / 07:00–22:00 schedule. These records have not been independently verified against a current official UTHM timetable.
 
-### Build and test
+## Build and test
 
-On Windows, run:
-
-```bat
-build.bat
-```
-
-Or build and run the test suite with CMake:
+Requirements: CMake 3.24+, a C++17 compiler, SQLite development headers/library, and internet access on first configure for the pinned `cpp-httplib` and `nlohmann/json` dependencies. OpenSSL is detected when available; the terminal client requires it for HTTPS and reports an error rather than silently downgrading an HTTPS URL.
 
 ```powershell
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -24,78 +18,107 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Run the application:
+The build produces:
+
+- `build\api\uthm_bus_api.exe` — remote HTTP API server.
+- `build\bus_booking_system.exe` — terminal frontend/API client.
+- `build\bus_booking_tests.exe` — domain, timetable, SQLite, and business-rule tests.
+
+`build.bat` performs the same configure, build, and test steps on Windows.
+
+## Run locally
+
+Start the server in one PowerShell window. Choose a private demo PIN; the server does not contain a default PIN.
 
 ```powershell
+$env:ADMIN_PIN = "set-a-private-demo-pin"
+$env:BUS_DATA_DIR = ".\server-data"
+$env:PORT = "8080"
+.\build\api\uthm_bus_api.exe
+```
+
+The server binds to `0.0.0.0`, serves `/health`, and creates `server-data\uthm_bus.sqlite3`. Keep this SQLite file on persistent storage. Do not share one SQLite database among multiple API replicas; use a server database such as PostgreSQL before horizontal scaling.
+
+In another window, run the terminal frontend:
+
+```powershell
+$env:UTHM_API_BASE_URL = "http://127.0.0.1:8080"
 .\build\bus_booking_system.exe
 ```
 
-The executable may also be run with an isolated storage directory, which is useful for a clean demonstration:
+The API base URL can also be passed as `--api API_BASE_URL`. There is no local booking fallback: if the remote API is unreachable, the client displays the connection error rather than creating a separate local booking.
 
-```powershell
-.\build\bus_booking_system.exe --data .\demo-data
-```
+### Seeded demonstration state
 
-With a Visual Studio multi-configuration generator, the executable is at `build\Release\bus_booking_system.exe` instead. The application creates `data\` by default, loads and saves CSV records there, and seeds the demonstration data on first run. Do not remove that folder unless you intend to delete local application data; use the authenticated **Reset Demo Data** menu action to restore the demonstration state.
-
-### Demonstration accounts and controls
+The simulated server clock starts at **11 December 2026, 07:30 MYT**.
 
 | Student ID | Initial state |
 |---|---|
 | `AI230001` | Normal account |
 | `AI230002` | Normal account |
-| `DE230010` | Two strikes; seeded on the attendance demonstration trip |
-| `CD230025` | Three strikes and locked until 18 December 2026 at 07:30 MYT |
-| `DE230011` | Normal account; seeded on the attendance demonstration trip |
+| `DE230010` | Two strikes; on the attendance demonstration trip |
+| `CD230025` | Three strikes; locked until 18 December 2026 at 07:30 MYT |
+| `DE230011` | Normal account; on the attendance demonstration trip |
 
-The simulated clock starts at **11 December 2026, 07:30 MYT**. The nearly-full trip `2026-12-11-KKTF-TOC-0800` has 39 real seeded bookings and seat 40 available. The attendance demonstration trip is `2026-12-11-KKTDI-TOC-0720`; it has confirmed bookings for `DE230010` and `DE230011` and has already departed at the initial demo time.
+`2026-12-11-BAS1-0745` starts with 39 confirmed bookings and one remaining seat. `2026-12-11-BAS2-0830` has `DE230010` and `DE230011` booked for the attendance demonstration. The server requires the configured `ADMIN_PIN` at login; admin sessions are generated by the API and are not the PIN itself.
 
-Admin / Driver Mode requires the demonstration PIN **2468**. The PIN is provided for this course demonstration only; change the central configuration before any non-demo use. Admin mode includes attendance, account/booking reports, simulated-clock controls, and a confirmation-protected demo reset.
+See [DEMO_GUIDE.md](DEMO_GUIDE.md) for a full demonstration walkthrough.
 
-See [DEMO_GUIDE.md](DEMO_GUIDE.md) for a lecturer roleplay walkthrough and reset instructions.
+## Docker deployment preparation
 
-## Web frontend and API
-
-GitHub Pages hosts only the static website; it cannot run the C++ API. The frontend is in `docs/`, and its API URL is intentionally unset in `docs/config.js` until an API host is configured. Without that URL, the site reports that the backend is not configured rather than presenting an empty schedule as if it were real.
-
-The API persists CSV files under `BUS_DATA_DIR` (default `data/`). For Docker Compose, configure a private `ADMIN_TOKEN` in the root `.env` file and keep the named `/data` volume persistent:
+Set `ADMIN_PIN` in a private root `.env` file and start the persistent-volume configuration:
 
 ```text
-ADMIN_TOKEN=replace-with-a-long-random-secret
+ADMIN_PIN=choose-a-private-demo-pin
 ```
-
-Then start the API:
 
 ```powershell
 docker compose up --build
 ```
 
-Serve `docs/` locally on `http://localhost:8000` and configure `docs/config.js` with the API's base URL for local use. For a public deployment, use an HTTPS API host with persistent storage, set `FRONTEND_ORIGIN` to the exact Pages origin, set `BUS_DATA_DIR` to the mounted persistent directory, and configure the frontend API URL. Never put the API `ADMIN_TOKEN` in frontend code or publish real student information.
+Compose mounts the named `bus-data` volume at `/data` and sets `BUS_DATA_DIR=/data`. The container exposes port 8080. For a public deployment, terminate HTTPS at a trusted reverse proxy/platform, configure `FRONTEND_ORIGIN` to the exact static-site origin, mount persistent storage, and verify `GET /health`. SQLite is intended for one API process.
 
-### API endpoints
+## Static website and public API status
+
+GitHub Pages hosts only the files in `docs/`; it does not host the C++ API. `docs/config.js` intentionally has an empty `BUS_API_URL`. No public API URL is configured or claimed. Once an API is actually deployed and its HTTPS health endpoint verified, set `window.BUS_API_URL` in `docs/config.js` to that real URL and deploy the Pages site.
+
+The browser admin panel exchanges the server-configured PIN for an in-memory API session token. Never add `ADMIN_PIN` or an admin token to `docs/config.js` or any other static frontend file.
+
+## API endpoints
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/api/health` | Health check |
-| `GET` | `/api/clock` | Current simulated date/time |
-| `GET` | `/api/routes` | Configured route corridors and stops |
-| `GET` | `/api/trips` | Trips and live availability; accepts date/route/direction filters |
-| `GET` | `/api/trips/{tripId}/seats` | Seat map for a trip |
-| `GET` | `/api/trips/{tripId}/next` | Next available trip for the same corridor |
+| `GET` | `/health` | Health check |
+| `GET` | `/api/clock` | Simulated server date and time |
+| `GET` | `/api/routes` | Pagoh route and stops |
+| `GET` | `/api/trips?date=YYYY-MM-DD` | Timetable, trip status, and current seat availability |
+| `GET` | `/api/trips/{tripId}` | One trip |
+| `GET` | `/api/trips/{tripId}/seats` | Live seat map |
+| `GET` | `/api/trips/{tripId}/next` | Next available service on the same route and direction |
+| `POST` | `/api/students` | Register a student record |
+| `GET` | `/api/students/{studentId}/account` | Account status |
 | `POST` | `/api/bookings` | Reserve a selected seat |
 | `GET` | `/api/bookings?studentId=ID` | Student bookings and account state |
-| `DELETE` | `/api/bookings/{bookingId}?studentId=ID` | Cancel a booking within the cutoff |
-| `POST` | `/api/admin/no-shows` | Process driver attendance |
-| `POST` | `/api/admin/clock` | Change the simulated clock |
-| `POST` | `/api/admin/reset` | Restore demo records and clock |
+| `DELETE` | `/api/bookings/{bookingId}?studentId=ID` | Cancel a booking at least 60 minutes before departure |
+| `POST` | `/api/admin/login` | Exchange `ADMIN_PIN` for an admin session |
+| `GET` | `/api/admin/trips` | Timetable for admin workflows |
+| `GET` | `/api/admin/students` | Student records |
+| `GET` | `/api/admin/students/penalties` | Strike and lock records |
+| `GET` | `/api/admin/bookings` | All bookings |
+| `GET` | `/api/admin/trips/{tripId}/bookings` | Trip passengers |
+| `POST` | `/api/admin/no-shows` | Process attendance once per departed trip |
+| `POST` | `/api/admin/clock` | Advance or set simulated time |
+| `POST` | `/api/admin/reset` | Restore deterministic demo data |
 
-Administrative HTTP requests require the `X-Admin-Token` header. The API does not provide production-grade student authentication; it is intended for coursework and local demonstration.
+Protected requests use the `X-Admin-Token` header returned by the login endpoint. Tokens expire after eight hours or when the server restarts, and failed PIN attempts are rate-limited per client IP. The project is intended for coursework demonstrations; student IDs are not a production identity provider.
 
-## Repository layout
+## Project layout
 
-- `BusBooking.h` / `BusBooking.cpp` — shared domain models, business rules, simulated clock, and CSV storage.
-- `ConsoleUI.h` / `ConsoleUI.cpp` / `main.cpp` — terminal application.
-- `tests.cpp` — automated backend, boundary, persistence, and input-validation tests.
-- `api/` — C++ HTTP API and Docker configuration.
-- `docs/` — static browser frontend.
-- `PROJECT_REPORT.md` — project architecture and business-rule summary.
+- `BusBooking.h` / `DomainModels.cpp` — shared domain records and clock formatting/validation.
+- `BusBooking.cpp` — server-only booking rules, Pagoh timetable, and SQLite persistence.
+- `ApiClient.h` / `ApiClient.cpp` — terminal HTTP/JSON client.
+- `ConsoleUI.h` / `ConsoleUI.cpp` / `main.cpp` — terminal frontend; all live operations go through the remote API.
+- `api/` — C++ HTTP server, build configuration, and Docker image.
+- `docs/` — static browser frontend; API URL remains unset until a real deployment exists.
+- `tests.cpp` — timetable, booking rules, SQLite restart, and concurrency regression tests.
+- `PROJECT_REPORT.md` — architecture and design rationale.

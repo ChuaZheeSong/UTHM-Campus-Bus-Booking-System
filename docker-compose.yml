@@ -9,7 +9,7 @@ services:
       PORT: "8080"
       BUS_DATA_DIR: /data
       FRONTEND_ORIGIN: http://localhost:8000
-      ADMIN_TOKEN: ${ADMIN_TOKEN:?Set ADMIN_TOKEN in your environment}
+      ADMIN_PIN: ${ADMIN_PIN:?Set ADMIN_PIN in your environment}
     volumes:
       - bus-data:/data
 

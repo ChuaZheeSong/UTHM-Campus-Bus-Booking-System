@@ -7,7 +7,8 @@
     trips: [],
     selectedTrip: null,
     selectedSeat: null,
-    clock: null
+    clock: null,
+    adminToken: ""
   };
   let toastTimer;
 
@@ -26,7 +27,7 @@
 
   async function api(path, options = {}) {
     if (!apiBase) {
-      throw new Error("Backend URL is not configured. Set BUS_API_URL in docs/config.js and redeploy.");
+      throw new Error("Backend URL is not configured. Set BUS_API_URL in docs/config.js after deploying an API.");
     }
     const headers = new Headers(options.headers || {});
     if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
@@ -42,7 +43,7 @@
   }
 
   function adminHeaders() {
-    return { "X-Admin-Token": $("#admin-token").value.trim() };
+    return { "X-Admin-Token": state.adminToken };
   }
 
   function currentRoute() {
@@ -327,7 +328,7 @@
       $("#simulated-clock").textContent = "Unavailable (API not configured)";
       $("#schedule-caption").textContent = "Connect the backend to load the schedule.";
       const message = $("#schedule-message");
-      message.textContent = "The backend URL is missing. Set BUS_API_URL in docs/config.js; an empty schedule here does not mean there are no services.";
+      message.textContent = "The backend URL is missing. Set BUS_API_URL in docs/config.js after deploying the API; an empty schedule here does not mean there are no services.";
       message.hidden = false;
       message.classList.add("error");
       $("#schedule-list").replaceChildren();
@@ -393,6 +394,22 @@
     }
   });
 
+  $("#admin-login").addEventListener("click", async () => {
+    try {
+      const result = await api("/api/admin/login", {
+        method: "POST",
+        body: JSON.stringify({ pin: $("#admin-pin").value })
+      });
+      state.adminToken = result.token;
+      $("#admin-pin").value = "";
+      setMessage($("#admin-message"), "Admin sign-in successful.");
+      await loadAdminTrips();
+    } catch (error) {
+      state.adminToken = "";
+      setMessage($("#admin-message"), error.message, true);
+    }
+  });
+
   $("#lookup-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     setMessage($("#lookup-message"), "");
@@ -407,6 +424,9 @@
 
   $("#admin-form").addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (!state.adminToken) {
+      return setMessage($("#admin-message"), "Sign in with the server admin PIN first.", true);
+    }
     try {
       const result = await api("/api/admin/no-shows", {
         method: "POST",

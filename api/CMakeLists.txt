@@ -7,8 +7,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 find_package(Threads REQUIRED)
+find_package(SQLite3 REQUIRED)
 
-set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE ON CACHE BOOL "" FORCE)
 FetchContent_Declare(
     cpp-httplib
     URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.18.3.tar.gz
@@ -21,12 +22,13 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(cpp-httplib nlohmann_json)
 
-add_executable(uthm_bus_api main.cpp ../BusBooking.cpp)
+add_executable(uthm_bus_api main.cpp ../BusBooking.cpp ../DomainModels.cpp)
 target_include_directories(uthm_bus_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(uthm_bus_api PRIVATE
     httplib::httplib
     nlohmann_json::nlohmann_json
     Threads::Threads
+    SQLite3::SQLite3
 )
 if(MSVC)
     target_compile_options(uthm_bus_api PRIVATE /W4 /WX)

@@ -31,7 +31,7 @@ bool isActive(BookingStatus status) {
 
 } // namespace
 
-ConsoleUI::ConsoleUI(BusBookingSystem& system) : system_(system), running_(true) {}
+ConsoleUI::ConsoleUI(ApiClient& system) : system_(system), running_(true) {}
 
 std::optional<std::string> ConsoleUI::prompt(const std::string& label) {
     std::cout << label;
@@ -83,12 +83,12 @@ std::optional<std::string> ConsoleUI::promptDate() {
 
 void ConsoleUI::printBanner() const {
     std::cout << "\n============================================================\n"
-              << "            UTHM CAMPUS BUS BOOKING SYSTEM\n"
+              << "         UTHM PAGOH CAMPUS BUS BOOKING SYSTEM\n"
               << "============================================================\n"
               << " SIMULATED DATE : " << SimulatedClock::date(system_.simulatedNow()) << '\n'
               << " SIMULATED TIME : " << SimulatedClock::time(system_.simulatedNow()) << " MYT\n"
-              << " OPERATING HOURS: 07:00-22:00 | FREQUENCY: 20 MINUTES\n"
-              << " SEAT CAPACITY  : 40 passengers\n"
+              << " ROUTE          : Kolej Kediaman Pagoh <-> Masjid Haji Muhammad Yassin\n"
+              << " TIMETABLE      : Configured Pagoh schedule | 40 seats per trip\n"
               << "============================================================\n";
 }
 
@@ -139,13 +139,20 @@ void ConsoleUI::studentMenu() {
 }
 
 void ConsoleUI::adminLogin() {
-    const DriverAdmin admin;
     for (int attempt = 1; attempt <= 3 && running_; ++attempt) {
         const auto pin = prompt("Admin PIN (B to return): ");
         if (!pin) return;
-        if (admin.authenticate(*pin)) {
-            adminMenu();
-            return;
+        try {
+            if (system_.adminLogin(*pin)) {
+                adminMenu();
+                return;
+            }
+        } catch (const std::exception& exception) {
+            const std::string message = exception.what();
+            if (message.find("Incorrect admin PIN") == std::string::npos) {
+                std::cout << "Admin sign-in failed: " << message << '\n';
+                return;
+            }
         }
         std::cout << "Incorrect PIN. Attempt " << attempt << " of 3.\n";
     }
@@ -213,14 +220,16 @@ void ConsoleUI::registerOrSelectStudent() {
 }
 
 void ConsoleUI::showRoutes() const {
-    std::cout << "\nROUTE CORRIDORS (service capacity is shared across campus stops)\n"
+    std::cout << "\nUTHM PAGOH ROUTE\n"
               << std::left << std::setw(10) << "Route ID" << std::setw(48) << "Residential College"
               << std::setw(12) << "Minutes" << "Direction\n";
     for (const Route& route : system_.routes()) {
         std::cout << std::left << std::setw(10) << route.id
                   << std::setw(48) << route.college
                   << std::setw(12) << route.durationMinutes
-                  << "College <-> Main Campus\n";
+                  << route.college << " <-> "
+                  << (route.campusStops.empty() ? "No campus stop configured"
+                                                : route.campusStops.front()) << '\n';
     }
     std::cout << "\nCampus stops:\n";
     const auto stops = system_.campusStops();
@@ -231,7 +240,8 @@ void ConsoleUI::showRoutes() const {
 
 std::string ConsoleUI::directionLabel(TripDirection direction) {
     return direction == TripDirection::ToCampus
-        ? "College -> Main Campus" : "Main Campus -> College";
+        ? "Kolej Kediaman Pagoh -> Masjid Haji Muhammad Yassin"
+        : "Masjid Haji Muhammad Yassin -> Kolej Kediaman Pagoh";
 }
 
 void ConsoleUI::printTrips(const std::vector<BusTrip>& trips) const {
@@ -243,6 +253,7 @@ void ConsoleUI::printTrips(const std::vector<BusTrip>& trips) const {
               << std::setw(8) << "Depart" << std::setw(8) << "Arrive"
               << std::setw(10) << "Duration" << std::setw(13) << "Seats"
               << "Status\n";
+    const std::time_t now = system_.simulatedNow();
     for (const BusTrip& trip : trips) {
         std::cout << std::left << std::setw(38) << trip.id
                   << std::setw(19) << trip.busId
@@ -250,7 +261,8 @@ void ConsoleUI::printTrips(const std::vector<BusTrip>& trips) const {
                   << std::setw(8) << SimulatedClock::time(trip.arrival)
                   << std::setw(10) << (trip.arrival - trip.departure) / 60
                   << std::setw(13) << (std::to_string(trip.availableSeats()) + "/40")
-                  << (trip.departure <= system_.simulatedNow() ? "DEPARTED" : "SCHEDULED")
+                  << (trip.departure <= now ? "DEPARTED" :
+                      (trip.availableSeats() == 0 ? "FULL" : "SCHEDULED"))
                   << '\n';
     }
 }
@@ -266,20 +278,22 @@ void ConsoleUI::showSchedule(bool availableOnly) {
                                     static_cast<int>(routes.size()));
     if (!routeChoice || *routeChoice == 0) return;
     const Route& route = routes[static_cast<std::size_t>(*routeChoice - 1)];
-    std::cout << "1. College -> Main Campus\n2. Main Campus -> College\n";
+    std::cout << "1. Kolej Kediaman Pagoh -> Masjid Haji Muhammad Yassin\n"
+              << "2. Masjid Haji Muhammad Yassin -> Kolej Kediaman Pagoh\n";
     const auto directionChoice = number("Direction: ", 0, 2);
     if (!directionChoice || *directionChoice == 0) return;
     const TripDirection direction = *directionChoice == 1
         ? TripDirection::ToCampus : TripDirection::ToCollege;
     std::vector<BusTrip> selected;
+    const std::time_t now = system_.simulatedNow();
     for (const BusTrip& trip : system_.tripsForDate(*date)) {
         if (trip.routeId != route.id || trip.direction != direction) continue;
         if (availableOnly &&
-            (trip.departure <= system_.simulatedNow() || trip.availableSeats() == 0)) continue;
+            (trip.departure <= now || trip.availableSeats() == 0)) continue;
         selected.push_back(trip);
     }
     std::cout << "\n" << *date << " | " << route.college << " | "
-              << directionLabel(direction) << " | every 20 minutes";
+              << directionLabel(direction) << " | Pagoh timetable";
     if (availableOnly) std::cout << " | future trips with available seats";
     std::cout << '\n';
     printTrips(selected);
@@ -289,8 +303,10 @@ std::optional<std::string> ConsoleUI::chooseTrip(const std::string& date,
                                                   const Route& route,
                                                   TripDirection direction) {
     std::vector<BusTrip> selected;
+    const std::time_t now = system_.simulatedNow();
     for (const BusTrip& trip : system_.tripsForDate(date)) {
-        if (trip.routeId == route.id && trip.direction == direction) selected.push_back(trip);
+        if (trip.routeId == route.id && trip.direction == direction &&
+            trip.departure > now) selected.push_back(trip);
     }
     printTrips(selected);
     if (selected.empty()) return std::nullopt;
@@ -385,7 +401,8 @@ void ConsoleUI::searchAndBook() {
                                     static_cast<int>(routes.size()));
     if (!routeChoice || *routeChoice == 0) return;
     const Route& route = routes[static_cast<std::size_t>(*routeChoice - 1)];
-    std::cout << "1. College -> Main Campus\n2. Main Campus -> College\n";
+    std::cout << "1. Kolej Kediaman Pagoh -> Masjid Haji Muhammad Yassin\n"
+              << "2. Masjid Haji Muhammad Yassin -> Kolej Kediaman Pagoh\n";
     const auto directionChoice = number("Direction: ", 0, 2);
     if (!directionChoice || *directionChoice == 0) return;
     const TripDirection direction = *directionChoice == 1
@@ -452,7 +469,7 @@ void ConsoleUI::printReceipt(const Booking& booking) const {
     const BusTrip trip = system_.trip(booking.tripId);
     const Student student = system_.studentStatus(booking.studentId);
     std::cout << "\n============================================================\n"
-              << "             UTHM CAMPUS BUS BOOKING\n"
+              << "          UTHM PAGOH CAMPUS BUS BOOKING\n"
               << "                     E-TICKET\n"
               << "============================================================\n"
               << "Booking ID      : " << booking.id << '\n'
@@ -469,7 +486,7 @@ void ConsoleUI::printReceipt(const Booking& booking) const {
               << "Cancel cutoff   : At least 60 minutes before departure\n"
               << "Status          : CONFIRMED\n"
               << "============================================================\n"
-              << "             THANK YOU FOR USING UTHM BUS\n";
+              << "             THANK YOU FOR TRAVELLING\n";
 }
 
 void ConsoleUI::showMyBookings() {

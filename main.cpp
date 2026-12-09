@@ -1,22 +1,26 @@
-#include "BusBooking.h"
+#include "ApiClient.h"
 #include "ConsoleUI.h"
 
+#include <cstdlib>
 #include <exception>
-#include <filesystem>
 #include <iostream>
 #include <string>
 
 int main(int argc, char* argv[]) {
-    std::filesystem::path dataDirectory = "data";
-    if (argc == 3 && std::string(argv[1]) == "--data") {
-        dataDirectory = argv[2];
+    const char* configuredUrl = std::getenv("UTHM_API_BASE_URL");
+    std::string apiUrl = configuredUrl != nullptr && *configuredUrl != '\0'
+        ? configuredUrl : "http://127.0.0.1:8080";
+    if (argc == 3 && std::string(argv[1]) == "--api") {
+        apiUrl = argv[2];
     } else if (argc != 1) {
-        std::cerr << "Usage: bus_booking_system [--data DIRECTORY]\n";
+        std::cerr << "Usage: bus_booking_system [--api API_BASE_URL]\n";
         return 2;
     }
 
     try {
-        BusBookingSystem system(dataDirectory);
+        ApiClient system(apiUrl);
+        std::cout << "Connecting to UTHM Pagoh API at " << apiUrl << "...\n";
+        (void)system.simulatedDateTime();
         ConsoleUI console(system);
         console.run();
         return 0;

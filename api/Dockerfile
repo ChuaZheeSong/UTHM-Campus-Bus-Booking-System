@@ -1,7 +1,7 @@
 FROM debian:bookworm-slim AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates cmake g++ make \
+    ca-certificates cmake g++ libsqlite3-dev libssl-dev make \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -12,7 +12,7 @@ RUN cmake -S api -B build -DCMAKE_BUILD_TYPE=Release \
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
+    ca-certificates libsqlite3-0 libssl3 \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data
 

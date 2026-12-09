@@ -1,7 +1,7 @@
 #ifndef CONSOLE_UI_H
 #define CONSOLE_UI_H
 
-#include "BusBooking.h"
+#include "ApiClient.h"
 
 #include <iosfwd>
 #include <optional>
@@ -10,11 +10,11 @@
 
 class ConsoleUI {
 public:
-    explicit ConsoleUI(BusBookingSystem& system);
+    explicit ConsoleUI(ApiClient& system);
     void run();
 
 private:
-    BusBookingSystem& system_;
+    ApiClient& system_;
     bool running_;
     std::string currentStudentId_;
 

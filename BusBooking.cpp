@@ -8,21 +8,17 @@
 #include <cctype>
 #include <fstream>
 #include <iomanip>
-#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
+#include <sqlite3.h>
 
 namespace {
 
 constexpr std::time_t kMalaysiaOffsetSeconds = 8 * 60 * 60;
-constexpr std::time_t kDaySeconds = 24 * 60 * 60;
 constexpr std::time_t kCancellationWindowSeconds = 60 * 60;
 constexpr int kSeatCapacity = 40;
-constexpr int kFirstServiceMinute = 7 * 60;
-constexpr int kLastServiceMinute = 22 * 60;
-constexpr int kServiceFrequencyMinutes = 20;
 
 std::string trim(const std::string& value) {
     const auto first = std::find_if_not(value.begin(), value.end(),
@@ -44,24 +40,6 @@ std::tm utcTm(std::time_t value) {
     }
 #endif
     return result;
-}
-
-std::time_t utcTime(std::tm value) {
-#ifdef _WIN32
-    const std::time_t result = _mkgmtime(&value);
-#else
-    const std::time_t result = timegm(&value);
-#endif
-    if (result == static_cast<std::time_t>(-1)) {
-        throw std::invalid_argument("Date and time are outside the supported range.");
-    }
-    return result;
-}
-
-bool allDigits(const std::string& value) {
-    return std::all_of(value.begin(), value.end(), [](unsigned char ch) {
-        return std::isdigit(ch) != 0;
-    });
 }
 
 std::vector<std::string> parseCsvLine(const std::string& line) {
@@ -221,9 +199,10 @@ std::string compactTime(int minutes) {
     return result.str();
 }
 
-std::string directionCode(TripDirection direction) {
-    return direction == TripDirection::ToCampus ? "TOC" : "TOH";
-}
+struct ScheduleRow {
+    std::string busId;
+    std::vector<std::string> departureTimes;
+};
 
 std::string joinStops(const std::vector<std::string>& stops) {
     std::ostringstream result;
@@ -251,182 +230,141 @@ const std::string kBookingHeader =
     "booking_id,student_id,trip_id,seat_number,booked_at,status,pickup,destination";
 const std::string kSettingsHeader = "setting,value";
 
+void checkSQLite(sqlite3* db, int result, const std::string& operation) {
+    if (result != SQLITE_OK) {
+        throw std::runtime_error(operation + ": " + sqlite3_errmsg(db));
+    }
+}
+
+class SQLiteConnection {
+public:
+    explicit SQLiteConnection(const std::filesystem::path& path) {
+        const int result = sqlite3_open_v2(path.string().c_str(), &db_,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
+        if (result != SQLITE_OK) {
+            const std::string message = db_ == nullptr
+                ? "Unable to open SQLite database."
+                : sqlite3_errmsg(db_);
+            if (db_ != nullptr) sqlite3_close(db_);
+            db_ = nullptr;
+            throw std::runtime_error("Unable to open SQLite database: " + message);
+        }
+        sqlite3_busy_timeout(db_, 5000);
+        execute("PRAGMA foreign_keys = ON");
+        execute("PRAGMA journal_mode = WAL");
+        execute(
+            "CREATE TABLE IF NOT EXISTS routes ("
+            "route_id TEXT PRIMARY KEY, college TEXT NOT NULL, duration_minutes INTEGER NOT NULL "
+            "CHECK(duration_minutes BETWEEN 10 AND 25));"
+            "CREATE TABLE IF NOT EXISTS route_stops ("
+            "route_id TEXT NOT NULL REFERENCES routes(route_id) ON DELETE CASCADE,"
+            "position INTEGER NOT NULL, stop_name TEXT NOT NULL,"
+            "PRIMARY KEY(route_id, position), UNIQUE(route_id, stop_name));"
+            "CREATE TABLE IF NOT EXISTS students ("
+            "student_id TEXT PRIMARY KEY, name TEXT NOT NULL, no_show_strikes INTEGER NOT NULL "
+            "CHECK(no_show_strikes >= 0), lock_until INTEGER NOT NULL DEFAULT 0);"
+            "CREATE TABLE IF NOT EXISTS trips ("
+            "trip_id TEXT PRIMARY KEY, attendance_processed INTEGER NOT NULL DEFAULT 0 "
+            "CHECK(attendance_processed IN (0, 1)));"
+            "CREATE TABLE IF NOT EXISTS bookings ("
+            "booking_id TEXT PRIMARY KEY, student_id TEXT NOT NULL REFERENCES students(student_id),"
+            "trip_id TEXT NOT NULL, seat_number INTEGER NOT NULL CHECK(seat_number BETWEEN 1 AND 40),"
+            "booked_at INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN "
+            "('confirmed', 'cancelled', 'boarded', 'no_show')),"
+            "pickup TEXT NOT NULL, destination TEXT NOT NULL);"
+            "CREATE UNIQUE INDEX IF NOT EXISTS active_booking_seat "
+            "ON bookings(trip_id, seat_number) WHERE status = 'confirmed';"
+            "CREATE UNIQUE INDEX IF NOT EXISTS active_booking_student "
+            "ON bookings(trip_id, student_id) WHERE status = 'confirmed';"
+            "CREATE TABLE IF NOT EXISTS attendance_records ("
+            "trip_id TEXT NOT NULL, student_id TEXT NOT NULL REFERENCES students(student_id),"
+            "result TEXT NOT NULL CHECK(result IN ('boarded', 'no_show')),"
+            "PRIMARY KEY(trip_id, student_id));"
+            "CREATE TABLE IF NOT EXISTS system_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);");
+    }
+
+    ~SQLiteConnection() {
+        if (db_ != nullptr) sqlite3_close(db_);
+    }
+
+    SQLiteConnection(const SQLiteConnection&) = delete;
+    SQLiteConnection& operator=(const SQLiteConnection&) = delete;
+
+    sqlite3* get() const {
+        return db_;
+    }
+
+    void execute(const std::string& sql) const {
+        char* errorMessage = nullptr;
+        const int result = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, &errorMessage);
+        if (result != SQLITE_OK) {
+            const std::string message = errorMessage == nullptr
+                ? sqlite3_errmsg(db_) : errorMessage;
+            sqlite3_free(errorMessage);
+            throw std::runtime_error("SQLite operation failed: " + message);
+        }
+    }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+class SQLiteStatement {
+public:
+    SQLiteStatement(sqlite3* db, const char* sql) : db_(db) {
+        checkSQLite(db_, sqlite3_prepare_v2(db_, sql, -1, &statement_, nullptr),
+                    "Unable to prepare SQLite statement");
+    }
+
+    ~SQLiteStatement() {
+        sqlite3_finalize(statement_);
+    }
+
+    SQLiteStatement(const SQLiteStatement&) = delete;
+    SQLiteStatement& operator=(const SQLiteStatement&) = delete;
+
+    sqlite3_stmt* get() const {
+        return statement_;
+    }
+
+    void bind(int index, const std::string& value) {
+        checkSQLite(db_, sqlite3_bind_text(statement_, index, value.c_str(), -1, SQLITE_TRANSIENT),
+                    "Unable to bind SQLite text value");
+    }
+
+    void bind(int index, long long value) {
+        checkSQLite(db_, sqlite3_bind_int64(statement_, index, value),
+                    "Unable to bind SQLite integer value");
+    }
+
+    void insert() {
+        const int result = sqlite3_step(statement_);
+        if (result != SQLITE_DONE) {
+            throw std::runtime_error("SQLite insert failed: " + std::string(sqlite3_errmsg(db_)));
+        }
+        checkSQLite(db_, sqlite3_reset(statement_), "Unable to reset SQLite statement");
+        checkSQLite(db_, sqlite3_clear_bindings(statement_), "Unable to clear SQLite bindings");
+    }
+
+private:
+    sqlite3* db_;
+    sqlite3_stmt* statement_ = nullptr;
+};
+
+std::string sqliteText(sqlite3_stmt* statement, int column) {
+    const unsigned char* value = sqlite3_column_text(statement, column);
+    return value == nullptr ? std::string() : reinterpret_cast<const char*>(value);
+}
+
+BookingStatus parseBookingStatus(const std::string& value) {
+    if (value == "confirmed") return BookingStatus::Confirmed;
+    if (value == "cancelled") return BookingStatus::Cancelled;
+    if (value == "boarded") return BookingStatus::Boarded;
+    if (value == "no_show") return BookingStatus::NoShow;
+    throw std::runtime_error("Unknown booking status in SQLite data: " + value);
+}
+
 } // namespace
-
-User::User(std::string id, std::string name)
-    : id_(std::move(id)), name_(std::move(name)) {}
-
-const std::string& User::id() const {
-    return id_;
-}
-
-const std::string& User::name() const {
-    return name_;
-}
-
-void User::setName(std::string name) {
-    name_ = std::move(name);
-}
-
-Student::Student(std::string id, std::string name, int strikes, std::time_t lockUntil)
-    : User(std::move(id), std::move(name)), strikes_(strikes), lockUntil_(lockUntil) {}
-
-std::string Student::role() const {
-    return "Student";
-}
-
-int Student::noShowStrikes() const {
-    return strikes_;
-}
-
-std::time_t Student::lockUntil() const {
-    return lockUntil_;
-}
-
-bool Student::isLocked(std::time_t now) const {
-    return lockUntil_ > now;
-}
-
-bool Student::unlockIfExpired(std::time_t now) {
-    if (lockUntil_ == 0 || now < lockUntil_) return false;
-    strikes_ = 0;
-    lockUntil_ = 0;
-    return true;
-}
-
-void Student::recordNoShow(std::time_t now) {
-    ++strikes_;
-    if (strikes_ == 3) lockUntil_ = now + 7 * kDaySeconds;
-}
-
-void Student::restorePenalties(int strikes, std::time_t lockUntil) {
-    if (strikes < 0 || strikes > 1000 || lockUntil < 0) {
-        throw std::invalid_argument("Student penalty data is invalid.");
-    }
-    strikes_ = strikes;
-    lockUntil_ = lockUntil;
-}
-
-const std::string& DriverAdmin::demonstrationPin() {
-    static const std::string pin = "2468";
-    return pin;
-}
-
-DriverAdmin::DriverAdmin() : User("ADMIN", "Driver administrator") {}
-
-std::string DriverAdmin::role() const {
-    return "Driver/Admin";
-}
-
-bool DriverAdmin::authenticate(const std::string& pin) const {
-    return pin == demonstrationPin();
-}
-
-int BusTrip::availableSeats() const {
-    return capacity - static_cast<int>(occupiedSeats.size());
-}
-
-SimulatedClock::SimulatedClock(std::time_t initialTime) : now_(initialTime) {}
-
-std::time_t SimulatedClock::now() const {
-    return now_;
-}
-
-void SimulatedClock::set(std::time_t value) {
-    if (value < 0) throw std::invalid_argument("Clock date is invalid.");
-    now_ = value;
-}
-
-void SimulatedClock::advance(std::int64_t seconds) {
-    if ((seconds > 0 && now_ > std::numeric_limits<std::time_t>::max() - seconds) ||
-        (seconds < 0 && now_ < std::numeric_limits<std::time_t>::min() - seconds)) {
-        throw std::invalid_argument("Clock adjustment is outside the supported range.");
-    }
-    now_ += static_cast<std::time_t>(seconds);
-}
-
-std::time_t SimulatedClock::parse(const std::string& date, const std::string& time) {
-    if (date.size() != 10 || date[4] != '-' || date[7] != '-' ||
-        time.size() != 5 || time[2] != ':' ||
-        !allDigits(date.substr(0, 4)) || !allDigits(date.substr(5, 2)) ||
-        !allDigits(date.substr(8, 2)) || !allDigits(time.substr(0, 2)) ||
-        !allDigits(time.substr(3, 2))) {
-        throw std::invalid_argument("Enter a real date (YYYY-MM-DD) and time (HH:MM).");
-    }
-    const int year = std::stoi(date.substr(0, 4));
-    const int month = std::stoi(date.substr(5, 2));
-    const int day = std::stoi(date.substr(8, 2));
-    const int hour = std::stoi(time.substr(0, 2));
-    const int minute = std::stoi(time.substr(3, 2));
-    if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 ||
-        day > 31 || hour > 23 || minute > 59) {
-        throw std::invalid_argument("Enter a valid calendar date and 24-hour time.");
-    }
-    std::tm local = {};
-    local.tm_year = year - 1900;
-    local.tm_mon = month - 1;
-    local.tm_mday = day;
-    local.tm_hour = hour;
-    local.tm_min = minute;
-    local.tm_isdst = 0;
-    const std::time_t utcAsLocal = utcTime(local);
-    const std::tm normalized = utcTm(utcAsLocal);
-    if (normalized.tm_year != year - 1900 || normalized.tm_mon != month - 1 ||
-        normalized.tm_mday != day || normalized.tm_hour != hour ||
-        normalized.tm_min != minute) {
-        throw std::invalid_argument("Enter a real calendar date and time.");
-    }
-    return utcAsLocal - kMalaysiaOffsetSeconds;
-}
-
-std::string SimulatedClock::date(std::time_t value) {
-    const std::tm local = utcTm(value + kMalaysiaOffsetSeconds);
-    char buffer[11] = {};
-    if (std::strftime(buffer, sizeof(buffer), "%Y-%m-%d", &local) == 0) {
-        throw std::runtime_error("Unable to format date.");
-    }
-    return buffer;
-}
-
-std::string SimulatedClock::time(std::time_t value) {
-    const std::tm local = utcTm(value + kMalaysiaOffsetSeconds);
-    char buffer[6] = {};
-    if (std::strftime(buffer, sizeof(buffer), "%H:%M", &local) == 0) {
-        throw std::runtime_error("Unable to format time.");
-    }
-    return buffer;
-}
-
-std::string SimulatedClock::dateTime(std::time_t value) {
-    return date(value) + " " + time(value) + " MYT";
-}
-
-std::string SimulatedClock::duration(std::int64_t seconds) {
-    const bool elapsed = seconds < 0;
-    const std::uint64_t total = elapsed
-        ? static_cast<std::uint64_t>(-(seconds + 1)) + 1
-        : static_cast<std::uint64_t>(seconds);
-    const std::uint64_t days = total / 86400;
-    const std::uint64_t hours = (total % 86400) / 3600;
-    const std::uint64_t minutes = (total % 3600) / 60;
-    const std::uint64_t remainder = total % 60;
-    std::ostringstream result;
-    bool hasUnit = false;
-    const auto append = [&](std::uint64_t value, const char* singular) {
-        if (value == 0) return;
-        if (hasUnit) result << ' ';
-        result << value << ' ' << singular;
-        if (value != 1) result << 's';
-        hasUnit = true;
-    };
-    append(days, "day");
-    append(hours, "hour");
-    append(minutes, "minute");
-    append(remainder, "second");
-    if (!hasUnit) result << "0 seconds";
-    if (elapsed) result << " ago";
-    return result.str();
-}
 
 CSVStorage::CSVStorage(std::filesystem::path directory)
     : directory_(std::move(directory)) {
@@ -547,16 +485,240 @@ void CSVStorage::save(const StoredData& data) const {
     });
 }
 
+SQLiteStorage::SQLiteStorage(std::filesystem::path location) {
+    if (location.extension() == ".sqlite3" || location.extension() == ".db") {
+        databaseFile_ = std::move(location);
+    } else {
+        databaseFile_ = std::move(location) / "uthm_bus.sqlite3";
+    }
+    if (!databaseFile_.parent_path().empty()) {
+        std::filesystem::create_directories(databaseFile_.parent_path());
+    }
+}
+
+bool SQLiteStorage::empty() const {
+    SQLiteConnection connection(databaseFile_);
+    SQLiteStatement statement(connection.get(),
+        "SELECT (SELECT COUNT(*) FROM routes), (SELECT COUNT(*) FROM students), "
+        "(SELECT COUNT(*) FROM bookings), (SELECT COUNT(*) FROM system_settings)");
+    const int result = sqlite3_step(statement.get());
+    if (result != SQLITE_ROW) {
+        throw std::runtime_error("Unable to inspect SQLite routes: " +
+                                 std::string(sqlite3_errmsg(connection.get())));
+    }
+    const bool noRoutes = sqlite3_column_int64(statement.get(), 0) == 0;
+    const bool hasOtherData = sqlite3_column_int64(statement.get(), 1) != 0 ||
+        sqlite3_column_int64(statement.get(), 2) != 0 ||
+        sqlite3_column_int64(statement.get(), 3) != 0;
+    if (noRoutes && hasOtherData) {
+        throw std::runtime_error("SQLite database is incomplete; refusing to overwrite its records.");
+    }
+    return noRoutes;
+}
+
+StoredData SQLiteStorage::load() const {
+    SQLiteConnection connection(databaseFile_);
+    sqlite3* db = connection.get();
+    StoredData data;
+    data.simulatedTime = 0;
+    data.nextBookingNumber = 1;
+    std::map<std::string, std::vector<std::string>> routeStops;
+
+    {
+        SQLiteStatement statement(db, "SELECT route_id, college, duration_minutes FROM routes");
+        while (true) {
+            const int result = sqlite3_step(statement.get());
+            if (result == SQLITE_DONE) break;
+            if (result != SQLITE_ROW) {
+                throw std::runtime_error("Unable to load SQLite routes: " +
+                                         std::string(sqlite3_errmsg(db)));
+            }
+            const std::string routeId = sqliteText(statement.get(), 0);
+            data.routes.push_back({routeId, sqliteText(statement.get(), 1),
+                sqlite3_column_int(statement.get(), 2), {}});
+            routeStops.emplace(routeId, std::vector<std::string>{});
+        }
+    }
+    {
+        SQLiteStatement statement(db,
+            "SELECT route_id, stop_name FROM route_stops ORDER BY route_id, position");
+        while (true) {
+            const int result = sqlite3_step(statement.get());
+            if (result == SQLITE_DONE) break;
+            if (result != SQLITE_ROW) {
+                throw std::runtime_error("Unable to load SQLite route stops: " +
+                                         std::string(sqlite3_errmsg(db)));
+            }
+            routeStops[sqliteText(statement.get(), 0)].push_back(sqliteText(statement.get(), 1));
+        }
+    }
+    for (Route& route : data.routes) {
+        route.campusStops = std::move(routeStops[route.id]);
+    }
+    {
+        SQLiteStatement statement(db,
+            "SELECT student_id, name, no_show_strikes, lock_until FROM students");
+        while (true) {
+            const int result = sqlite3_step(statement.get());
+            if (result == SQLITE_DONE) break;
+            if (result != SQLITE_ROW) {
+                throw std::runtime_error("Unable to load SQLite students: " +
+                                         std::string(sqlite3_errmsg(db)));
+            }
+            data.students.emplace_back(sqliteText(statement.get(), 0), sqliteText(statement.get(), 1),
+                sqlite3_column_int(statement.get(), 2),
+                static_cast<std::time_t>(sqlite3_column_int64(statement.get(), 3)));
+        }
+    }
+    {
+        SQLiteStatement statement(db,
+            "SELECT booking_id, student_id, trip_id, seat_number, booked_at, status, pickup, destination "
+            "FROM bookings ORDER BY booking_id");
+        while (true) {
+            const int result = sqlite3_step(statement.get());
+            if (result == SQLITE_DONE) break;
+            if (result != SQLITE_ROW) {
+                throw std::runtime_error("Unable to load SQLite bookings: " +
+                                         std::string(sqlite3_errmsg(db)));
+            }
+            data.bookings.push_back({
+                sqliteText(statement.get(), 0), sqliteText(statement.get(), 1),
+                sqliteText(statement.get(), 2), sqlite3_column_int(statement.get(), 3),
+                static_cast<std::time_t>(sqlite3_column_int64(statement.get(), 4)),
+                parseBookingStatus(sqliteText(statement.get(), 5)),
+                sqliteText(statement.get(), 6), sqliteText(statement.get(), 7)
+            });
+        }
+    }
+    {
+        SQLiteStatement statement(db, "SELECT trip_id FROM trips WHERE attendance_processed = 1");
+        while (true) {
+            const int result = sqlite3_step(statement.get());
+            if (result == SQLITE_DONE) break;
+            if (result != SQLITE_ROW) {
+                throw std::runtime_error("Unable to load SQLite trip attendance: " +
+                                         std::string(sqlite3_errmsg(db)));
+            }
+            data.processedTrips.insert(sqliteText(statement.get(), 0));
+        }
+    }
+    {
+        SQLiteStatement statement(db, "SELECT key, value FROM system_settings");
+        while (true) {
+            const int result = sqlite3_step(statement.get());
+            if (result == SQLITE_DONE) break;
+            if (result != SQLITE_ROW) {
+                throw std::runtime_error("Unable to load SQLite settings: " +
+                                         std::string(sqlite3_errmsg(db)));
+            }
+            const std::string key = sqliteText(statement.get(), 0);
+            const std::string value = sqliteText(statement.get(), 1);
+            if (key == "simulated_time") {
+                data.simulatedTime = static_cast<std::time_t>(parseInteger(value, key));
+            } else if (key == "next_booking_number") {
+                const long long number = parseInteger(value, key);
+                if (number < 1) throw std::runtime_error("Invalid next booking number in SQLite.");
+                data.nextBookingNumber = static_cast<unsigned long>(number);
+            } else {
+                throw std::runtime_error("Unknown SQLite setting: " + key);
+            }
+        }
+    }
+    if (data.routes.empty() || data.simulatedTime <= 0) {
+        throw std::runtime_error("SQLite data is missing routes or simulated time.");
+    }
+    return data;
+}
+
+void SQLiteStorage::save(const StoredData& data) const {
+    SQLiteConnection connection(databaseFile_);
+    sqlite3* db = connection.get();
+    connection.execute("BEGIN IMMEDIATE");
+    try {
+        connection.execute(
+            "DELETE FROM attendance_records; DELETE FROM bookings; DELETE FROM trips;"
+            "DELETE FROM students; DELETE FROM route_stops; DELETE FROM routes;"
+            "DELETE FROM system_settings;");
+
+        SQLiteStatement insertRoute(db,
+            "INSERT INTO routes(route_id, college, duration_minutes) VALUES(?, ?, ?)");
+        SQLiteStatement insertStop(db,
+            "INSERT INTO route_stops(route_id, position, stop_name) VALUES(?, ?, ?)");
+        for (const Route& route : data.routes) {
+            insertRoute.bind(1, route.id);
+            insertRoute.bind(2, route.college);
+            insertRoute.bind(3, route.durationMinutes);
+            insertRoute.insert();
+            for (std::size_t index = 0; index < route.campusStops.size(); ++index) {
+                insertStop.bind(1, route.id);
+                insertStop.bind(2, static_cast<long long>(index));
+                insertStop.bind(3, route.campusStops[index]);
+                insertStop.insert();
+            }
+        }
+
+        SQLiteStatement insertStudent(db,
+            "INSERT INTO students(student_id, name, no_show_strikes, lock_until) VALUES(?, ?, ?, ?)");
+        for (const Student& student : data.students) {
+            insertStudent.bind(1, student.id());
+            insertStudent.bind(2, student.name());
+            insertStudent.bind(3, student.noShowStrikes());
+            insertStudent.bind(4, static_cast<long long>(student.lockUntil()));
+            insertStudent.insert();
+        }
+
+        std::set<std::string> tripIds = data.processedTrips;
+        for (const Booking& booking : data.bookings) tripIds.insert(booking.tripId);
+        SQLiteStatement insertTrip(db,
+            "INSERT INTO trips(trip_id, attendance_processed) VALUES(?, ?)");
+        for (const std::string& tripId : tripIds) {
+            insertTrip.bind(1, tripId);
+            insertTrip.bind(2, data.processedTrips.count(tripId) == 0 ? 0 : 1);
+            insertTrip.insert();
+        }
+
+        SQLiteStatement insertBooking(db,
+            "INSERT INTO bookings(booking_id, student_id, trip_id, seat_number, booked_at, status, "
+            "pickup, destination) VALUES(?, ?, ?, ?, ?, ?, ?, ?)");
+        SQLiteStatement insertAttendance(db,
+            "INSERT INTO attendance_records(trip_id, student_id, result) VALUES(?, ?, ?)");
+        for (const Booking& booking : data.bookings) {
+            insertBooking.bind(1, booking.id);
+            insertBooking.bind(2, booking.studentId);
+            insertBooking.bind(3, booking.tripId);
+            insertBooking.bind(4, booking.seatNumber);
+            insertBooking.bind(5, static_cast<long long>(booking.bookedAt));
+            insertBooking.bind(6, BusBookingSystem::statusName(booking.status));
+            insertBooking.bind(7, booking.pickup);
+            insertBooking.bind(8, booking.destination);
+            insertBooking.insert();
+            if (booking.status == BookingStatus::Boarded ||
+                booking.status == BookingStatus::NoShow) {
+                insertAttendance.bind(1, booking.tripId);
+                insertAttendance.bind(2, booking.studentId);
+                insertAttendance.bind(3, BusBookingSystem::statusName(booking.status));
+                insertAttendance.insert();
+            }
+        }
+
+        SQLiteStatement insertSetting(db,
+            "INSERT INTO system_settings(key, value) VALUES(?, ?)");
+        insertSetting.bind(1, "simulated_time");
+        insertSetting.bind(2, std::to_string(data.simulatedTime));
+        insertSetting.insert();
+        insertSetting.bind(1, "next_booking_number");
+        insertSetting.bind(2, std::to_string(data.nextBookingNumber));
+        insertSetting.insert();
+        connection.execute("COMMIT");
+    } catch (...) {
+        sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
+}
+
 BusBookingSystem::BusBookingSystem(const std::filesystem::path& dataDirectory)
     : storage_(dataDirectory), clock_(), nextBookingNumber_(1) {
     loadOrSeed();
-}
-
-std::vector<std::string> BusBookingSystem::defaultCampusStops() {
-    return {
-        "FKMP", "G3", "Library (PTTA)", "Dewan Sultan Ibrahim (DSI)", "FPTP",
-        "FPTV", "FKAAB", "FKEE", "Arked", "PKU", "CARE"
-    };
 }
 
 void BusBookingSystem::loadOrSeed() {
@@ -607,12 +769,7 @@ void BusBookingSystem::seedDemoData() {
     clock_.set(SimulatedClock::parse("2026-12-11", "07:30"));
 
     const std::vector<std::string> stops = defaultCampusStops();
-    routes_ = {
-        {"KKTF", "Kolej Kediaman Tun Fatimah (KKTF)", 15, stops},
-        {"KKTDI", "Kolej Kediaman Tun Dr. Ismail (KKTDI)", 20, stops},
-        {"PERWIRA", "Kolej Kediaman Perwira (KK Perwira)", 10, stops},
-        {"TAMANU", "Kolej Kediaman Taman Universiti (KK Taman U)", 25, stops}
-    };
+    routes_ = {{"PAGOH", "Kolej Kediaman Pagoh", 25, stops}};
 
     students_.emplace_back("AI230001", "Demo Student One");
     students_.emplace_back("AI230002", "Demo Student Two");
@@ -630,7 +787,7 @@ void BusBookingSystem::seedDemoData() {
                              BookingStatus::Confirmed, pickup, destination});
     };
 
-    const std::string nearlyFullTrip = "2026-12-11-KKTF-TOC-0800";
+    const std::string nearlyFullTrip = "2026-12-11-BAS1-0745";
     appendBooking("AI230002", nearlyFullTrip, 1, routes_[0].college, stops[0]);
     for (int i = 1; i <= 38; ++i) {
         std::ostringstream demoId;
@@ -641,9 +798,9 @@ void BusBookingSystem::seedDemoData() {
         appendBooking(id, nearlyFullTrip, seat, routes_[0].college, stops[0]);
     }
 
-    const std::string attendanceTrip = "2026-12-11-KKTDI-TOC-0720";
-    appendBooking("DE230010", attendanceTrip, 1, routes_[1].college, stops[1]);
-    appendBooking("DE230011", attendanceTrip, 2, routes_[1].college, stops[2]);
+    const std::string attendanceTrip = "2026-12-11-BAS2-0830";
+    appendBooking("DE230010", attendanceTrip, 1, routes_[0].college, stops[0]);
+    appendBooking("DE230011", attendanceTrip, 2, routes_[0].college, stops[0]);
 }
 
 void BusBookingSystem::saveLocked() const {
@@ -663,21 +820,6 @@ const Student* BusBookingSystem::findStudentLocked(const std::string& studentId)
     return found == students_.end() ? nullptr : &*found;
 }
 
-std::string BusBookingSystem::normalizeStudentId(std::string value) {
-    value = trim(value);
-    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
-        return static_cast<char>(std::toupper(ch));
-    });
-    return value;
-}
-
-bool BusBookingSystem::validStudentId(const std::string& value) {
-    return value.size() == 8 &&
-        std::isalpha(static_cast<unsigned char>(value[0])) != 0 &&
-        std::isalpha(static_cast<unsigned char>(value[1])) != 0 &&
-        allDigits(value.substr(2));
-}
-
 std::string BusBookingSystem::normalizeName(const std::string& value) {
     const std::string result = trim(value);
     if (result.empty() || result.size() > 80 ||
@@ -685,16 +827,6 @@ std::string BusBookingSystem::normalizeName(const std::string& value) {
         throw std::invalid_argument("Enter a name of 1-80 characters on a single line.");
     }
     return result;
-}
-
-std::string BusBookingSystem::statusName(BookingStatus status) {
-    switch (status) {
-    case BookingStatus::Confirmed: return "confirmed";
-    case BookingStatus::Cancelled: return "cancelled";
-    case BookingStatus::Boarded: return "boarded";
-    case BookingStatus::NoShow: return "no_show";
-    }
-    throw std::logic_error("Unknown booking status.");
 }
 
 std::time_t BusBookingSystem::simulatedNow() const {
@@ -750,34 +882,74 @@ const Route& BusBookingSystem::routeLocked(const std::string& routeId) const {
 }
 
 std::vector<BusTrip> BusBookingSystem::tripsForDateLocked(const std::string& date) const {
-    const std::time_t midnight = SimulatedClock::parse(date, "00:00");
+    const std::time_t localNoon = SimulatedClock::parse(date, "12:00");
+    const int weekday = utcTm(localNoon + kMalaysiaOffsetSeconds).tm_wday;
+    static const std::vector<ScheduleRow> mondayToThursday = {
+        {"BAS 1", {"07:30", "07:45", "08:00", "09:30", "10:15", "11:30",
+                   "13:15", "13:45", "15:45", "17:15"}},
+        {"BAS 2", {"07:30", "07:45", "08:15", "09:45", "10:30", "11:45",
+                   "13:30", "14:00", "16:00", "17:45"}},
+        {"BAS 3", {"07:30", "07:45", "08:30", "09:45", "10:45", "12:00",
+                   "13:30", "14:15", "16:00", "18:00"}},
+        {"BAS 4", {"07:30", "07:45", "08:45", "10:00", "11:00", "12:30",
+                   "13:30", "14:45", "16:15", "18:30"}},
+        {"BAS 5", {"07:30", "07:45", "09:15", "10:00", "11:15", "12:45",
+                   "13:45", "15:15", "17:00", "19:00"}},
+        {"BAS 6", {"15:30", "16:30", "17:30", "18:30", "19:30", "19:45",
+                   "20:15", "21:15", "22:30", "23:00"}}
+    };
+    static const std::vector<ScheduleRow> friday = {
+        {"BAS 1", {"07:30", "07:45", "08:15", "10:15", "12:15", "14:30",
+                   "15:15", "16:30", "18:15"}},
+        {"BAS 2", {"07:30", "07:45", "08:30", "10:30", "12:15", "14:30",
+                   "15:45", "16:30", "18:45"}},
+        {"BAS 3", {"07:30", "07:45", "08:45", "10:45", "12:15", "14:30",
+                   "16:30", "17:30", "19:00"}},
+        {"BAS 4", {"07:30", "07:45", "09:15", "11:15", "12:15", "14:30",
+                   "16:30", "17:30", "19:00"}},
+        {"BAS 5", {"07:30", "07:45", "09:30", "11:30", "12:15", "14:30",
+                   "16:30", "17:30", "19:00"}},
+        {"BAS 6", {"07:30", "07:45", "09:45", "11:45", "12:15", "14:30",
+                   "16:30", "17:30", "19:00"}}
+    };
+    const std::vector<ScheduleRow>* rows = nullptr;
+    if (weekday >= 1 && weekday <= 4) rows = &mondayToThursday;
+    else if (weekday == 5) rows = &friday;
+    if (rows == nullptr) return {};
+
+    const Route& route = routes_.front();
     std::vector<BusTrip> trips;
-    for (const Route& route : routes_) {
-        for (TripDirection direction : {TripDirection::ToCampus, TripDirection::ToCollege}) {
-            for (int minute = kFirstServiceMinute; minute <= kLastServiceMinute;
-                 minute += kServiceFrequencyMinutes) {
-                const std::string departureText = compactTime(minute);
-                std::tm departureLocal = utcTm(midnight + kMalaysiaOffsetSeconds);
-                departureLocal.tm_hour = minute / 60;
-                departureLocal.tm_min = minute % 60;
-                departureLocal.tm_sec = 0;
-                const std::time_t departure = utcTime(departureLocal) - kMalaysiaOffsetSeconds;
-                const std::time_t arrival = departure +
-                    static_cast<std::time_t>(route.durationMinutes) * 60;
-                const int slot = (minute - kFirstServiceMinute) / kServiceFrequencyMinutes;
-                const char* busSuffix = slot % 2 == 0 ? "A" : "B";
-                const std::string busId = route.id + "-" + directionCode(direction) + "-" + busSuffix;
-                const std::string origin = direction == TripDirection::ToCampus
-                    ? route.college : "Main Campus";
-                const std::string destination = direction == TripDirection::ToCampus
-                    ? "Main Campus" : route.college;
-                const std::string tripId = date + "-" + route.id + "-" +
-                    directionCode(direction) + "-" + departureText;
-                BusTrip trip{tripId, route.id, busId, origin, destination, direction,
-                    departure, arrival, kSeatCapacity, {}, processedTrips_.count(tripId) != 0};
-                refreshTripOccupancyLocked(trip);
-                trips.push_back(std::move(trip));
-            }
+    const auto appendTrip = [&](const std::string& busId, const std::string& time,
+                                bool prayerService, TripDirection direction) {
+        const std::time_t departure = SimulatedClock::parse(date, time);
+        const std::time_t arrival = departure +
+            static_cast<std::time_t>(route.durationMinutes) * 60;
+        std::string id = date + "-" + busId.substr(0, 3) + busId.substr(4, 1);
+        id += "-" + compactTime(
+            (std::stoi(time.substr(0, 2)) * 60) + std::stoi(time.substr(3, 2)));
+        if (prayerService) id += "-SOLAT";
+        if (direction == TripDirection::ToCollege) id += "-RETURN";
+        const std::string origin = direction == TripDirection::ToCampus
+            ? route.college : route.campusStops.front();
+        const std::string destination = direction == TripDirection::ToCampus
+            ? route.campusStops.front() : route.college;
+        BusTrip trip{id, route.id, busId, origin, destination, direction,
+            departure, arrival, kSeatCapacity, {}, processedTrips_.count(id) != 0};
+        refreshTripOccupancyLocked(trip);
+        trips.push_back(std::move(trip));
+    };
+
+    for (const ScheduleRow& row : *rows) {
+        for (const std::string& time : row.departureTimes) {
+            appendTrip(row.busId, time, false, TripDirection::ToCampus);
+            appendTrip(row.busId, time, false, TripDirection::ToCollege);
+        }
+    }
+    if (weekday == 5) {
+        for (int bus = 1; bus <= 6; ++bus) {
+            const std::string busId = "BAS " + std::to_string(bus) + " - Solat Jumaat";
+            appendTrip(busId, "12:30", true, TripDirection::ToCampus);
+            appendTrip(busId, "12:30", true, TripDirection::ToCollege);
         }
     }
     return trips;

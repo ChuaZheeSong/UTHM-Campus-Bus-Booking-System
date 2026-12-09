@@ -5,9 +5,13 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cctype>
 #include <cstdlib>
 #include <iostream>
+#include <map>
+#include <mutex>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -137,17 +141,40 @@ void handleFailure(httplib::Response& response, const std::exception& exception)
     error(response, 500, "The server could not complete the request.");
 }
 
-bool authorized(const httplib::Request& request, const std::string& adminToken,
-                httplib::Response& response) {
-    if (adminToken.empty()) {
-        error(response, 503, "Admin actions are disabled until ADMIN_TOKEN is configured.");
+bool authorized(const httplib::Request& request,
+                std::map<std::string, std::chrono::steady_clock::time_point>& sessions,
+                std::mutex& sessionsMutex, httplib::Response& response) {
+    const std::string token = request.get_header_value("X-Admin-Token");
+    if (token.empty()) {
+        error(response, 401, "Admin authentication is required.");
         return false;
     }
-    if (request.get_header_value("X-Admin-Token") != adminToken) {
-        error(response, 401, "Invalid admin token.");
+    std::lock_guard<std::mutex> lock(sessionsMutex);
+    const auto session = sessions.find(token);
+    if (session == sessions.end() ||
+        session->second <= std::chrono::steady_clock::now()) {
+        if (session != sessions.end()) sessions.erase(session);
+        error(response, 401, "Admin session is invalid or expired.");
         return false;
     }
     return true;
+}
+
+std::string newAdminSession() {
+    static const char digits[] = "0123456789abcdef";
+    std::random_device random;
+    std::string token(64, '0');
+    for (char& digit : token) digit = digits[random() & 0x0f];
+    return token;
+}
+
+bool constantTimeEqual(const std::string& left, const std::string& right) {
+    if (left.size() != right.size()) return false;
+    unsigned char difference = 0;
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        difference |= static_cast<unsigned char>(left[index] ^ right[index]);
+    }
+    return difference == 0;
 }
 
 void addCorsHeaders(httplib::Response& response, const httplib::Request& request,
@@ -166,7 +193,10 @@ void addCorsHeaders(httplib::Response& response, const httplib::Request& request
 int main() {
     const std::string dataDirectory = environment("BUS_DATA_DIR", "data");
     const std::string allowedOrigin = environment("FRONTEND_ORIGIN", "http://localhost:8000");
-    const std::string adminToken = environment("ADMIN_TOKEN", "");
+    const std::string adminPin = environment("ADMIN_PIN", "");
+    std::map<std::string, std::chrono::steady_clock::time_point> adminSessions;
+    std::map<std::string, std::vector<std::chrono::steady_clock::time_point>> loginFailures;
+    std::mutex adminSessionsMutex;
     int port = 8080;
     const std::string portText = environment("PORT", "8080");
     const auto parsedPort = std::from_chars(portText.data(), portText.data() + portText.size(), port);
@@ -192,7 +222,14 @@ int main() {
         server.Get("/api/health", [&](const httplib::Request&, httplib::Response& response) {
             response.set_content(json{
                 {"status", "ok"},
-                {"service", "UTHM Parit Raja Bus API"},
+                {"service", "UTHM Pagoh Campus Bus API"},
+                {"simulatedDateTime", system.simulatedDateTime()}
+            }.dump(), "application/json");
+        });
+        server.Get("/health", [&](const httplib::Request&, httplib::Response& response) {
+            response.set_content(json{
+                {"status", "ok"},
+                {"service", "UTHM Pagoh Campus Bus API"},
                 {"simulatedDateTime", system.simulatedDateTime()}
             }.dump(), "application/json");
         });
@@ -216,9 +253,9 @@ int main() {
                     {"college", route.college},
                     {"durationMinutes", route.durationMinutes},
                     {"campusStops", route.campusStops},
-                    {"frequencyMinutes", 20},
-                    {"startTime", "07:00"},
-                    {"endTime", "22:00"}
+                    {"frequencyMinutes", nullptr},
+                    {"scheduleType", "Pagoh timetable records"},
+                    {"journeyDurationIsAssumption", true}
                 });
             }
             response.set_content(json{{"routes", result}, {"campusStops", system.campusStops()}}.dump(),
@@ -252,6 +289,19 @@ int main() {
                 handleFailure(response, exception);
             }
         });
+
+        server.Get(R"(/api/trips/([^/]+))",
+            [&](const httplib::Request& request, httplib::Response& response) {
+                try {
+                    response.set_content(
+                        json{{"trip", tripJson(system, system.trip(request.matches[1]))}}.dump(),
+                        "application/json");
+                } catch (const std::invalid_argument& exception) {
+                    error(response, 404, exception.what());
+                } catch (const std::exception& exception) {
+                    handleFailure(response, exception);
+                }
+            });
 
         server.Get(R"(/api/trips/(.+)/seats)",
             [&](const httplib::Request& request, httplib::Response& response) {
@@ -323,6 +373,44 @@ int main() {
             }
         });
 
+        server.Post("/api/students", [&](const httplib::Request& request, httplib::Response& response) {
+            try {
+                const json body = requestJson(request);
+                const Student student = system.registerStudent(
+                    stringField(body, "studentId"), stringField(body, "name"));
+                response.status = 201;
+                response.set_content(json{
+                    {"studentId", student.id()},
+                    {"name", student.name()},
+                    {"strikes", student.noShowStrikes()},
+                    {"lockUntil", static_cast<long long>(student.lockUntil())},
+                    {"locked", student.isLocked(system.simulatedNow())}
+                }.dump(), "application/json");
+            } catch (const std::invalid_argument& exception) {
+                error(response, 400, exception.what());
+            } catch (const std::exception& exception) {
+                handleFailure(response, exception);
+            }
+        });
+
+        server.Get(R"(/api/students/([A-Za-z0-9]+)/account)",
+            [&](const httplib::Request& request, httplib::Response& response) {
+                try {
+                    const Student student = system.studentStatus(request.matches[1]);
+                    response.set_content(json{
+                        {"studentId", student.id()},
+                        {"name", student.name()},
+                        {"strikes", student.noShowStrikes()},
+                        {"lockUntil", static_cast<long long>(student.lockUntil())},
+                        {"locked", student.isLocked(system.simulatedNow())}
+                    }.dump(), "application/json");
+                } catch (const std::invalid_argument& exception) {
+                    error(response, 404, exception.what());
+                } catch (const std::exception& exception) {
+                    handleFailure(response, exception);
+                }
+            });
+
         server.Get("/api/bookings", [&](const httplib::Request& request, httplib::Response& response) {
             try {
                 const std::string studentId = BusBookingSystem::normalizeStudentId(
@@ -366,9 +454,54 @@ int main() {
                 }
             });
 
+        server.Post("/api/admin/login",
+            [&](const httplib::Request& request, httplib::Response& response) {
+                if (adminPin.empty()) {
+                    error(response, 503, "Admin login is disabled until ADMIN_PIN is configured.");
+                    return;
+                }
+                const auto attemptTime = std::chrono::steady_clock::now();
+                {
+                    std::lock_guard<std::mutex> lock(adminSessionsMutex);
+                    auto& failures = loginFailures[request.remote_addr];
+                    failures.erase(std::remove_if(failures.begin(), failures.end(),
+                        [&](const auto& time) {
+                            return attemptTime - time >= std::chrono::minutes(1);
+                        }), failures.end());
+                    if (failures.size() >= 5) {
+                        error(response, 429, "Too many admin login attempts. Try again in one minute.");
+                        return;
+                    }
+                }
+                try {
+                    const json body = requestJson(request);
+                    const std::string pin = stringField(body, "pin");
+                    if (!constantTimeEqual(pin, adminPin)) {
+                        {
+                            std::lock_guard<std::mutex> lock(adminSessionsMutex);
+                            loginFailures[request.remote_addr].push_back(attemptTime);
+                        }
+                        error(response, 401, "Incorrect admin PIN.");
+                        return;
+                    }
+                    const std::string token = newAdminSession();
+                    {
+                        std::lock_guard<std::mutex> lock(adminSessionsMutex);
+                        adminSessions[token] = attemptTime + std::chrono::hours(8);
+                        loginFailures.erase(request.remote_addr);
+                    }
+                    response.set_content(json{{"token", token}, {"role", "admin"}}.dump(),
+                                         "application/json");
+                } catch (const std::invalid_argument& exception) {
+                    error(response, 400, exception.what());
+                } catch (const std::exception& exception) {
+                    handleFailure(response, exception);
+                }
+            });
+
         server.Post("/api/admin/no-shows",
             [&](const httplib::Request& request, httplib::Response& response) {
-                if (!authorized(request, adminToken, response)) return;
+                if (!authorized(request, adminSessions, adminSessionsMutex, response)) return;
                 try {
                     const json body = requestJson(request);
                     const std::string tripId = stringField(body, "tripId");
@@ -409,7 +542,7 @@ int main() {
 
         server.Post("/api/admin/clock",
             [&](const httplib::Request& request, httplib::Response& response) {
-                if (!authorized(request, adminToken, response)) return;
+                if (!authorized(request, adminSessions, adminSessionsMutex, response)) return;
                 try {
                     const json body = requestJson(request);
                     if (body.contains("advanceSeconds")) {
@@ -435,7 +568,7 @@ int main() {
 
         server.Post("/api/admin/reset",
             [&](const httplib::Request& request, httplib::Response& response) {
-                if (!authorized(request, adminToken, response)) return;
+                if (!authorized(request, adminSessions, adminSessionsMutex, response)) return;
                 try {
                     const json body = requestJson(request);
                     if (!body.contains("confirm") || body["confirm"] != true) {
@@ -455,7 +588,7 @@ int main() {
 
         const char* adminRoutes[] = {"/api/admin/students", "/api/admin/bookings"};
         server.Get(adminRoutes[0], [&](const httplib::Request& request, httplib::Response& response) {
-            if (!authorized(request, adminToken, response)) return;
+            if (!authorized(request, adminSessions, adminSessionsMutex, response)) return;
             try {
                 json result = json::array();
                 for (const Student& student : system.students()) {
@@ -473,7 +606,7 @@ int main() {
             }
         });
         server.Get(adminRoutes[1], [&](const httplib::Request& request, httplib::Response& response) {
-            if (!authorized(request, adminToken, response)) return;
+            if (!authorized(request, adminSessions, adminSessionsMutex, response)) return;
             try {
                 json result = json::array();
                 for (const Booking& booking : system.bookings()) {
@@ -484,9 +617,64 @@ int main() {
                 handleFailure(response, exception);
             }
         });
+        server.Get("/api/admin/students/penalties",
+            [&](const httplib::Request& request, httplib::Response& response) {
+                if (!authorized(request, adminSessions, adminSessionsMutex, response)) return;
+                try {
+                    json result = json::array();
+                    for (const Student& student : system.students()) {
+                        if (student.noShowStrikes() == 0 &&
+                            !student.isLocked(system.simulatedNow())) continue;
+                        result.push_back({
+                            {"studentId", student.id()},
+                            {"name", student.name()},
+                            {"strikes", student.noShowStrikes()},
+                            {"lockUntil", static_cast<long long>(student.lockUntil())},
+                            {"locked", student.isLocked(system.simulatedNow())}
+                        });
+                    }
+                    response.set_content(json{{"students", result}}.dump(), "application/json");
+                } catch (const std::exception& exception) {
+                    handleFailure(response, exception);
+                }
+            });
+        server.Get("/api/admin/trips",
+            [&](const httplib::Request& request, httplib::Response& response) {
+                if (!authorized(request, adminSessions, adminSessionsMutex, response)) return;
+                try {
+                    const std::string date = request.has_param("date")
+                        ? request.get_param_value("date")
+                        : SimulatedClock::date(system.simulatedNow());
+                    json result = json::array();
+                    for (const BusTrip& trip : system.tripsForDate(date)) {
+                        result.push_back(tripJson(system, trip));
+                    }
+                    response.set_content(json{{"date", date}, {"trips", result}}.dump(),
+                                         "application/json");
+                } catch (const std::invalid_argument& exception) {
+                    error(response, 400, exception.what());
+                } catch (const std::exception& exception) {
+                    handleFailure(response, exception);
+                }
+            });
+        server.Get(R"(/api/admin/trips/([^/]+)/bookings)",
+            [&](const httplib::Request& request, httplib::Response& response) {
+                if (!authorized(request, adminSessions, adminSessionsMutex, response)) return;
+                try {
+                    json result = json::array();
+                    for (const Booking& booking : system.bookingsForTrip(request.matches[1])) {
+                        result.push_back(bookingJson(system, booking));
+                    }
+                    response.set_content(json{{"bookings", result}}.dump(), "application/json");
+                } catch (const std::invalid_argument& exception) {
+                    error(response, 404, exception.what());
+                } catch (const std::exception& exception) {
+                    handleFailure(response, exception);
+                }
+            });
 
-        std::cout << "UTHM Parit Raja Bus API listening on 0.0.0.0:" << port
-                  << " with CSV data in " << dataDirectory
+        std::cout << "UTHM Pagoh Bus API listening on 0.0.0.0:" << port
+                  << " with SQLite data in " << dataDirectory
                   << "; simulated clock " << system.simulatedDateTime() << '\n';
         if (!server.listen("0.0.0.0", port)) {
             std::cerr << "Unable to start HTTP server on port " << port << '\n';

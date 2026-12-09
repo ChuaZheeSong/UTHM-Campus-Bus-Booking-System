@@ -1,67 +1,76 @@
 # Lecturer Roleplay Demo Guide
 
-## Before the demonstration
+## Start the server and terminal client
 
-1. Build the terminal application using `build.bat` or the CMake commands in [README.md](README.md).
-2. Run with a fresh demo directory if you want an isolated copy:
+1. Build and run the test suite as shown in [README.md](README.md).
+2. In a server terminal, set a private demonstration PIN and persistent database directory:
 
    ```powershell
-   .\build\bus_booking_system.exe --data .\demo-data
+   $env:ADMIN_PIN = "your-private-demo-pin"
+   $env:BUS_DATA_DIR = ".\server-data"
+   $env:PORT = "8080"
+   .\build\api\uthm_bus_api.exe
    ```
 
-3. Confirm the banner shows **11 December 2026, 07:30 MYT**. The first run seeds demonstration records automatically.
-4. The Admin / Driver PIN for this demo is **2468**.
+3. In a second terminal, set the API URL and launch the terminal frontend:
 
-The configured departure frequency and service pattern are classroom project assumptions, not an official UTHM timetable.
+   ```powershell
+   $env:UTHM_API_BASE_URL = "http://127.0.0.1:8080"
+   .\build\bus_booking_system.exe
+   ```
+
+4. Confirm the UI banner shows **UTHM Pagoh** and the server clock is **11 December 2026, 07:30 MYT**. The first server start seeds the demo database.
+
+The configured route is Kolej Kediaman Pagoh ↔ Masjid Haji Muhammad Yassin. Departure times preserve the repository's historical timetable. The reverse-direction schedule and 25-minute journey duration are clearly documented project assumptions, not independently verified official information.
 
 ## Suggested walkthrough
 
 ### 1. Show the student booking flow
 
-- Enter Student Mode and select `AI230001`.
-- Search the KKTF-to-campus route for 11 December 2026.
-- Open the 08:00 trip `2026-12-11-KKTF-TOC-0800`.
-- Show that 39 of 40 seats are occupied and seat 40 is genuinely available.
-- Book seat 40 and show the generated ticket.
-- Try another booking on the now-full trip to see the next available departure suggestion.
+- Select `AI230001` in Student Mode.
+- Search Friday, 11 December 2026, for the Kolej Kediaman Pagoh → Masjid Haji Muhammad Yassin direction.
+- Select `2026-12-11-BAS1-0745`. It starts with 39 of 40 seats occupied.
+- Reserve seat 40 and show the receipt returned after the API confirms the booking.
+- Try to reserve seat 40 for another student to show that the server rejects an occupied seat.
 
-### 2. Show cancellation and exact seat reuse
+### 2. Show cancellation and the time boundary
 
-- Use a separate, unoccupied future trip (for example the 09:00 KKTF-to-campus trip) and create a booking.
-- Use Admin / Driver Mode → Demo Clock Controls to advance time while keeping at least 60 minutes before that trip.
-- Cancel the booking in Student Mode and show the released seat.
-- For the strict boundary, set the clock to exactly 60 minutes before departure and verify cancellation is accepted. At 59 minutes it must be rejected.
+- Choose an unoccupied future trip such as `2026-12-11-BAS1-1015` and create a booking.
+- Sign in to Admin / Driver Mode with the `ADMIN_PIN` set in the server environment.
+- Set the simulated clock to exactly 60 minutes before the departure. Cancel the booking in Student Mode and show the released seat.
+- Repeat on another trip with 59 minutes remaining; cancellation must be rejected.
 
 ### 3. Demonstrate attendance and the third strike
 
-- Return to Admin / Driver Mode and authenticate with PIN `2468`.
-- Select trip `2026-12-11-KKTDI-TOC-0720`. It has already departed at the starting demo time.
-- Mark `DE230011` as boarded and finish with `DONE`; leave `DE230010` absent.
-- The absent confirmed booking becomes `NO_SHOW`, increasing `DE230010` from two to three strikes and locking the account for seven days.
-- In Student Mode, select `DE230010` and try to book to show the lock message.
+- In Admin / Driver Mode, process `2026-12-11-BAS2-0830` after it departs.
+- Mark `DE230011` as boarded and leave `DE230010` absent.
+- Show `DE230010` move from two to three strikes and receive a seven-day account lock.
+- Select `DE230010` in Student Mode and show that the server blocks booking while the account remains locked.
+- Submit attendance again for the same trip; the server must reject duplicate processing.
 
-### 4. Demonstrate persistence and unlocking
+### 4. Demonstrate persistence and automatic unlocking
 
-- Exit and restart using the same data directory. The booking state, strike count, lock expiry, attendance flag, and simulated time should remain.
-- In Admin Clock Controls, advance seven days to 18 December 2026, 07:30 MYT. When `DE230010` next interacts with the system, the account unlocks and the strikes reset to zero.
+- Exit and restart both frontend and server using the same `BUS_DATA_DIR`. The database-backed booking, seat state, attendance result, and simulated time should remain.
+- In the admin clock menu, set time to 18 December 2026 at 07:30 MYT.
+- When `CD230025` next checks account status, the expired lock clears and the strike count resets.
 
 ### 5. Reset for another run
 
-- Authenticate in Admin / Driver Mode, choose **Reset Demo Data**, and confirm the prompt.
-- Reset restores the initial clock, seeded students, the three-strike locked account, the two-strike attendance student, the 39/40 bus, and the original demo bookings.
-- Reset only affects the application's configured data directory; it does not delete source code or unrelated files.
+- Use Admin / Driver Mode → Reset Demo Data and confirm.
+- Reset returns the clock and seed records to their original state, including the 39/40 bus and attendance accounts.
+- Reset only affects the server's configured SQLite database; it does not delete source code or unrelated files.
 
-## Important seeded records
+## Useful seeded records
 
 | Record | Purpose |
 |---|---|
-| `2026-12-11-KKTF-TOC-0800` | 39 confirmed bookings; seat 40 is free |
-| `2026-12-11-KKTDI-TOC-0720` | Attendance demonstration; `DE230010` and `DE230011` have confirmed bookings |
+| `2026-12-11-BAS1-0745` | 39 confirmed bookings; seat 40 is free |
+| `2026-12-11-BAS2-0830` | Attendance demonstration for `DE230010` and `DE230011` |
 | `DE230010` | Starts with two strikes |
-| `CD230025` | Starts locked until 18 December 2026, 07:30 MYT |
+| `CD230025` | Starts locked until 18 December 2026 at 07:30 MYT |
 
-Attendance can also accept a comma-separated list such as `AI230001, DE230011`; finish entry with `DONE`. Enter only students who actually boarded. Any confirmed passenger omitted from that list is marked as a no-show.
+Attendance accepts comma-separated IDs; enter only students who actually boarded. Any confirmed passenger omitted is recorded as a no-show.
 
-## Web demo note
+## Website and public deployment
 
-The website requires a running API and a configured `window.BUS_API_URL` in `docs/config.js`. GitHub Pages serves only static files. Do not claim a live public site is connected until the API is deployed with persistent storage and the frontend is configured to its HTTPS URL.
+The static website also requires the API. `docs/config.js` intentionally remains blank because no public API has been deployed or verified. Do not claim a live public connection until a persistent backend is running, its HTTPS `/health` endpoint has been checked, and the actual URL has been configured.
