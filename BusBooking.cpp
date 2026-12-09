@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE
+#endif
+
 #include "BusBooking.h"
 
 #include <algorithm>
@@ -8,6 +12,21 @@
 #include <iostream>
 #include <limits>
 #include <sstream>
+
+namespace {
+
+std::tm malaysiaTm(std::time_t timestamp) {
+    std::time_t malaysiaTime = timestamp + 8 * 60 * 60;
+    std::tm value = {};
+#ifdef _WIN32
+    gmtime_s(&value, &malaysiaTime);
+#else
+    gmtime_r(&malaysiaTime, &value);
+#endif
+    return value;
+}
+
+}
 
 Student::Student() : strikes(0), lockUntil(0) {}
 Student::Student(const std::string& id, const std::string& name)
@@ -47,50 +66,50 @@ std::time_t BusBookingSystem::makeTime(int year, int month, int day,
     value.tm_hour = hour;
     value.tm_min = minute;
     value.tm_sec = 0;
-    value.tm_isdst = -1;
-    return std::mktime(&value);
+#ifdef _WIN32
+    return _mkgmtime(&value) - 8 * 60 * 60;
+#else
+    return timegm(&value) - 8 * 60 * 60;
+#endif
 }
 
 std::string BusBookingSystem::formatTime(std::time_t value) {
-    std::tm* timeValue = std::localtime(&value);
-    if (!timeValue) return "--:--";
+    std::tm timeValue = malaysiaTm(value);
     char buffer[6];
-    std::strftime(buffer, sizeof(buffer), "%H:%M", timeValue);
+    std::strftime(buffer, sizeof(buffer), "%H:%M", &timeValue);
     return buffer;
 }
 
 std::string BusBookingSystem::formatDate(std::time_t value) {
-    std::tm* timeValue = std::localtime(&value);
-    if (!timeValue) return "----";
+    std::tm timeValue = malaysiaTm(value);
     char buffer[11];
-    std::strftime(buffer, sizeof(buffer), "%Y-%m-%d", timeValue);
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%d", &timeValue);
     return buffer;
 }
 
 void BusBookingSystem::seedData() {
     std::time_t now = std::time(nullptr);
-    std::tm* today = std::localtime(&now);
-    int year = today->tm_year + 1900;
-    int month = today->tm_mon + 1;
-    int day = today->tm_mday;
+    std::tm today = malaysiaTm(now);
+    int year = today.tm_year + 1900;
+    int month = today.tm_mon + 1;
+    int day = today.tm_mday;
 
     trips.clear();
     int id = 1001;
 
     struct ScheduleEntry { int hour; int minute; };
-    if (today->tm_wday >= 1 && today->tm_wday <= 4) {
-        const ScheduleEntry schedules[6][12] = {
-            {{7,30},{7,45},{8,0},{9,30},{10,15},{10,30},{11,15},{11,45},{13,15},{15,45},{17,15},{17,45}},
-            {{7,30},{7,45},{8,15},{9,45},{10,30},{11,45},{13,30},{14,0},{16,0},{17,15},{17,45},{0,0}},
-            {{7,30},{7,45},{8,30},{9,45},{10,45},{12,0},{13,30},{14,15},{16,0},{18,0},{0,0},{0,0}},
-            {{7,30},{7,45},{8,45},{10,0},{11,0},{12,30},{13,30},{14,45},{16,30},{17,30},{18,30},{0,0}},
-            {{7,30},{7,45},{10,0},{10,30},{11,15},{12,45},{13,45},{15,45},{17,0},{19,0},{0,0},{0,0}},
-            {{8,30},{9,30},{17,30},{18,30},{19,45},{20,15},{21,15},{22,30},{23,0},{0,0},{0,0},{0,0}}
+    if (today.tm_wday >= 1 && today.tm_wday <= 4) {
+        const ScheduleEntry schedules[6][10] = {
+            {{7,30},{7,45},{8,0},{9,30},{10,15},{11,30},{13,15},{13,45},{15,45},{17,15}},
+            {{7,30},{7,45},{8,15},{9,45},{10,30},{11,45},{13,30},{14,0},{16,0},{17,45}},
+            {{7,30},{7,45},{8,30},{9,45},{10,45},{12,0},{13,30},{14,15},{16,0},{18,0}},
+            {{7,30},{7,45},{8,45},{10,0},{11,0},{12,30},{13,30},{14,45},{16,15},{18,30}},
+            {{7,30},{7,45},{9,15},{10,0},{11,15},{12,45},{13,45},{15,15},{17,0},{19,0}},
+            {{15,30},{16,30},{17,30},{18,30},{19,30},{19,45},{20,15},{21,15},{22,30},{23,0}}
         };
 
         for (int bus = 0; bus < 6; ++bus) {
-            for (int i = 0; i < 12; ++i) {
-                if (schedules[bus][i].hour == 0) continue;
+            for (int i = 0; i < 10; ++i) {
                 int hour = schedules[bus][i].hour;
                 int minute = schedules[bus][i].minute;
                 std::time_t departure = makeTime(year, month, day, hour, minute);
@@ -101,18 +120,18 @@ void BusBookingSystem::seedData() {
                                         departure, arrival, 40));
             }
         }
-    } else if (today->tm_wday == 5) {
-        const ScheduleEntry schedules[5][10] = {
-            {{7,30},{7,45},{8,15},{10,15},{12,15},{14,30},{15,15},{16,30},{18,15},{0,0}},
-            {{7,30},{7,45},{8,30},{10,30},{12,15},{14,30},{15,45},{16,30},{18,45},{0,0}},
-            {{7,30},{7,45},{8,45},{10,45},{12,15},{14,30},{14,45},{16,30},{17,30},{19,0}},
-            {{7,30},{7,45},{9,15},{11,15},{12,15},{14,30},{16,30},{17,30},{19,0},{0,0}},
-            {{7,30},{7,45},{9,45},{11,45},{12,15},{14,30},{16,30},{17,30},{19,0},{0,0}}
+    } else if (today.tm_wday == 5) {
+        const ScheduleEntry schedules[6][9] = {
+            {{7,30},{7,45},{8,15},{10,15},{12,15},{14,30},{15,15},{16,30},{18,15}},
+            {{7,30},{7,45},{8,30},{10,30},{12,15},{14,30},{15,45},{16,30},{18,45}},
+            {{7,30},{7,45},{8,45},{10,45},{12,15},{14,30},{16,30},{17,30},{19,0}},
+            {{7,30},{7,45},{9,15},{11,15},{12,15},{14,30},{16,30},{17,30},{19,0}},
+            {{7,30},{7,45},{9,30},{11,30},{12,15},{14,30},{16,30},{17,30},{19,0}},
+            {{7,30},{7,45},{9,45},{11,45},{12,15},{14,30},{16,30},{17,30},{19,0}}
         };
 
-        for (int bus = 0; bus < 5; ++bus) {
-            for (int i = 0; i < 10; ++i) {
-                if (schedules[bus][i].hour == 0) continue;
+        for (int bus = 0; bus < 6; ++bus) {
+            for (int i = 0; i < 9; ++i) {
                 int hour = schedules[bus][i].hour;
                 int minute = schedules[bus][i].minute;
                 std::time_t departure = makeTime(year, month, day, hour, minute);
@@ -122,6 +141,15 @@ void BusBookingSystem::seedData() {
                                         "Masjid Haji Muhammad Yassin",
                                         departure, arrival, 40));
             }
+        }
+        for (int bus = 1; bus <= 6; ++bus) {
+            std::time_t departure = makeTime(year, month, day, 12, 30);
+            std::time_t arrival = departure + 25 * 60;
+            trips.push_back(BusTrip(id++, "BAS " + std::to_string(bus) +
+                                        " - Solat Jumaat",
+                                    "Kolej Kediaman Pagoh",
+                                    "Masjid Haji Muhammad Yassin",
+                                    departure, arrival, 40));
         }
     }
 

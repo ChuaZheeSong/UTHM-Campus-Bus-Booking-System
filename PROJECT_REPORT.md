@@ -2,7 +2,9 @@
 
 ## 1. Project scope
 
-This terminal application applies Object-Oriented Programming to UTHM campus bus reservations. It manages student accounts, scheduled trips, bus capacity, tickets, cancellations, no-show strikes, and temporary account locks.
+This project includes a responsive GitHub Pages website and a C++ REST API for UTHM campus bus reservations, as well as a terminal program for demonstration. The API manages student records, scheduled trips, bus capacity, tickets, cancellations, no-show strikes, and temporary account locks.
+
+GitHub Pages hosts only the static website; the C++ API must run separately on a server with persistent storage. The browser communicates with it over HTTPS and JSON.
 
 ## 2. UTHM schedule and assumptions
 
@@ -11,7 +13,8 @@ The system uses the supplied official Pagoh bus timetable:
 - Pickup: Kolej Kediaman Pagoh.
 - Drop-off: Masjid Haji Muhammad Yassin.
 - Six buses operate Monday-Thursday according to the `ISNIN-KHAMIS` timetable.
-- Five buses operate Friday according to the `JUMAAH` timetable.
+- Six buses operate Friday according to the `JUMAAH` timetable.
+- Six additional buses provide a Friday prayer departure at 12:30.
 - Saturday and Sunday have no scheduled trips in the supplied timetable.
 - Capacity: 40 passengers per bus.
 - Journey duration: 25 minutes, used as an application assumption because the timetable lists departure times only.

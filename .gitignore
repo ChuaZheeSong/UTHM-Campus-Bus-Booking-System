@@ -1,3 +1,8 @@
 /build/
+/build-api/
 /bus_booking_system.exe
 /bus_data.csv
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+.env
