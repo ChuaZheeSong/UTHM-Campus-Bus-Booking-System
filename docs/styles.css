@@ -175,3 +175,29 @@ input:focus, select:focus, textarea:focus { border-color: #438d82; box-shadow: 0
   .seat-count { margin-bottom: 0; }
   .form-grid { grid-template-columns: 1fr; }.form-submit { grid-column: auto; }
 }
+
+.clock-banner { margin-top: 20px; padding: 18px 22px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border: 1px solid #dfe8e8; border-radius: 10px; background: #f5faf9; }
+.clock-banner .eyebrow { margin-bottom: 4px; }
+.clock-banner strong { font: 800 17px Manrope, sans-serif; }
+.clock-banner > span { color: var(--muted); font-size: 11px; }
+.schedule-filters { display: grid; grid-template-columns: minmax(250px, 1fr) minmax(210px, .7fr); gap: 12px; max-width: 720px; margin-top: 20px; }
+.schedule-filters label, .clock-controls label { display: flex; flex-direction: column; gap: 7px; color: #52647a; font-size: 10px; font-weight: 700; }
+.seat-map { display: grid; grid-template-columns: repeat(5, minmax(36px, 1fr)); gap: 7px; margin-top: 15px; }
+.seat-button { min-height: 37px; border: 1px solid #77b9a7; border-radius: 6px; background: white; color: #23755f; cursor: pointer; font-size: 10px; font-weight: 800; }
+.seat-button:hover, .seat-button.selected { background: #23876e; border-color: #23876e; color: white; }
+.seat-button.occupied, .seat-button:disabled { border-color: #d7dce2; background: #e6e9ed; color: #8b95a1; cursor: not-allowed; }
+.chosen-seat { grid-column: 1 / -1; margin: 0; color: #387968; font-size: 11px; font-weight: 700; }
+.booking-receipt { padding: 11px 13px; border-radius: 7px; background: #eef6f3; color: #386555; }
+.booking-receipt p { margin: 0 0 4px; font-size: 10px; line-height: 1.5; }
+.booking-receipt p:first-child { font-weight: 800; }
+.button-danger { background: #a83c39; color: white; }
+.clock-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.clock-controls h3 { width: 100%; margin: 0; font: 700 14px Manrope, sans-serif; }
+.clock-controls label { min-width: 160px; }
+
+@media (max-width: 780px) {
+  .clock-banner { margin: 0 20px; align-items: flex-start; flex-direction: column; }
+  .schedule-filters { grid-template-columns: 1fr; }
+  .seat-map { grid-template-columns: repeat(5, minmax(32px, 1fr)); }
+  .clock-controls { align-items: stretch; }
+}

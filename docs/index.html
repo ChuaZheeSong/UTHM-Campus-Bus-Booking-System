@@ -4,11 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#10233f">
-  <meta name="description" content="UTHM Pagoh campus bus schedule and seat booking.">
-  <title>UTHM Campus Bus | Pagoh</title>
+  <meta name="description" content="UTHM Parit Raja campus bus schedule and seat booking demo.">
+  <title>UTHM Campus Bus | Parit Raja</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="config.js"></script>
   <script src="app.js" defer></script>
@@ -20,7 +19,7 @@
       <span><strong>UTHM</strong><small>Campus mobility</small></span>
     </a>
     <nav class="main-nav" aria-label="Main navigation">
-      <a href="#schedule">Bus schedule</a>
+      <a href="#schedule">Schedule</a>
       <a href="#booking">Book a seat</a>
       <a href="#my-bookings">My bookings</a>
     </nav>
@@ -33,25 +32,28 @@
   <main>
     <section class="hero">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="eyebrow-dot"></span> UTHM PAGOH CAMPUS</p>
+        <p class="eyebrow"><span class="eyebrow-dot"></span> UTHM PARIT RAJA CAMPUS</p>
         <h1>Your campus.<br><span>One smoother ride.</span></h1>
-        <p class="hero-description">Check the official shuttle timetable, reserve your seat, and keep your trip details in one place.</p>
-        <a class="button button-light" href="#schedule">Explore today's buses <span aria-hidden="true">↓</span></a>
+        <p class="hero-description">Explore the residential college corridors, choose a campus stop, and reserve an actual seat.</p>
+        <a class="button button-light" href="#schedule">Explore buses <span aria-hidden="true">↓</span></a>
       </div>
       <div class="hero-art" aria-hidden="true">
-        <div class="sun"></div>
-        <div class="route-line"></div>
-        <div class="route-stop stop-one"></div>
-        <div class="route-stop stop-two"></div>
+        <div class="sun"></div><div class="route-line"></div>
+        <div class="route-stop stop-one"></div><div class="route-stop stop-two"></div>
         <div class="bus-illustration"><span class="bus-window"></span><span class="bus-wheel wheel-one"></span><span class="bus-wheel wheel-two"></span></div>
-        <span class="art-label label-one">KOLEJ KEDIAMAN PAGOH</span>
-        <span class="art-label label-two">KAMPUS PAGOH</span>
+        <span class="art-label label-one">RESIDENTIAL COLLEGES</span>
+        <span class="art-label label-two">MAIN CAMPUS</span>
       </div>
       <div class="hero-bottom">
-        <div><span class="hero-stat" id="hero-trip-count">--</span><span>departures today</span></div>
+        <div><span class="hero-stat" id="hero-trip-count">--</span><span>daily departures</span></div>
         <div><span class="hero-stat">40</span><span>seats per bus</span></div>
-        <div><span class="hero-stat">Mon-Fri</span><span>service days</span></div>
+        <div><span class="hero-stat">20 min</span><span>assumed frequency</span></div>
       </div>
+    </section>
+
+    <section class="section clock-banner" aria-live="polite">
+      <div><p class="eyebrow">DEMO CLOCK · MALAYSIA TIME</p><strong id="simulated-clock">Loading simulated time…</strong></div>
+      <span>Operating hours: 07:00–22:00</span>
     </section>
 
     <section id="schedule" class="section schedule-section">
@@ -59,51 +61,62 @@
         <div>
           <p class="eyebrow">PLAN YOUR JOURNEY</p>
           <h2>Bus schedule</h2>
-          <p class="section-description">Kolej Kediaman Pagoh <span aria-hidden="true">→</span> Masjid Haji Muhammad Yassin</p>
+          <p class="section-description">A shared corridor service connects each residential college to the listed main-campus stops.</p>
         </div>
         <label class="date-picker">Travel date <input id="travel-date" type="date"></label>
       </div>
+      <div class="schedule-filters">
+        <label>Residential route<select id="route-select"></select></label>
+        <label>Direction<select id="direction-select">
+          <option value="toCampus">College → Main Campus</option>
+          <option value="toCollege">Main Campus → College</option>
+        </select></label>
+      </div>
       <div class="schedule-meta">
-        <span class="live-pill"><i></i> LIVE AVAILABILITY</span>
-        <span id="schedule-caption">Loading timetable...</span>
+        <span class="live-pill"><i></i> LIVE SEAT AVAILABILITY</span>
+        <span id="schedule-caption">Loading timetable…</span>
       </div>
       <div id="schedule-message" class="inline-message" hidden></div>
       <div id="schedule-list" class="schedule-list" aria-live="polite"></div>
     </section>
 
     <section class="feature-strip" aria-label="Service details">
-      <article><span class="feature-icon">↗</span><div><h3>Official timetable</h3><p>Separate departures for Monday-Thursday and Friday.</p></div></article>
-      <article><span class="feature-icon">◉</span><div><h3>Choose your seat</h3><p>Every reservation is assigned a seat, up to 40 passengers.</p></div></article>
-      <article><span class="feature-icon">↺</span><div><h3>Flexible plans</h3><p>Cancel more than one hour before departure to free your seat.</p></div></article>
+      <article><span class="feature-icon">↗</span><div><h3>Configurable routes</h3><p>Four college corridors in both directions.</p></div></article>
+      <article><span class="feature-icon">◉</span><div><h3>Real seat map</h3><p>Seat availability reflects saved bookings.</p></div></article>
+      <article><span class="feature-icon">↺</span><div><h3>Fair cancellation</h3><p>Cancel at least 60 minutes before departure.</p></div></article>
     </section>
 
     <section id="booking" class="section booking-section">
       <div class="section-heading">
-        <div><p class="eyebrow">QUICK RESERVATION</p><h2>Book your ride</h2><p class="section-description">Select a departure above, then confirm your student details.</p></div>
+        <div><p class="eyebrow">QUICK RESERVATION</p><h2>Book your ride</h2><p class="section-description">Choose a departure above, then select your stop and an available seat.</p></div>
       </div>
       <div class="booking-card">
         <div class="booking-card-intro">
           <span class="step-number">01</span>
           <h3>Reserve a seat</h3>
-          <p>Your selected departure and seat assignment will be saved by the campus bus service.</p>
+          <p>Trips share capacity across their campus stops. A seat can only be booked once.</p>
           <div class="selected-trip" id="selected-trip"><span class="trip-placeholder">Choose a bus departure from the schedule.</span></div>
+          <div id="seat-map" class="seat-map" aria-label="Bus seat map"></div>
         </div>
         <form id="booking-form" class="form-grid">
-          <label>Student ID<input id="student-id" name="studentId" maxlength="32" placeholder="e.g. AI230001" required></label>
+          <label>Pickup location<select id="pickup-select" required></select></label>
+          <label>Destination<select id="destination-select" required></select></label>
+          <label>Student ID<input id="student-id" name="studentId" maxlength="8" pattern="[A-Za-z]{2}[0-9]{6}" placeholder="AI230001" required></label>
           <label>Full name<input id="student-name" name="name" maxlength="80" placeholder="Name as registered" required></label>
+          <p id="chosen-seat" class="chosen-seat">Select an available seat.</p>
           <button class="button button-primary form-submit" type="submit">Confirm seat <span aria-hidden="true">→</span></button>
-          <p id="booking-message" class="form-message" role="status"></p>
+          <div id="booking-message" class="form-message" role="status"></div>
         </form>
       </div>
     </section>
 
     <section id="my-bookings" class="section bookings-section">
       <div class="section-heading">
-        <div><p class="eyebrow">YOUR TRIP DETAILS</p><h2>My bookings</h2><p class="section-description">Look up your tickets and cancel eligible reservations.</p></div>
+        <div><p class="eyebrow">YOUR TRIP DETAILS</p><h2>My bookings</h2><p class="section-description">Look up tickets, account status, and eligible cancellations.</p></div>
       </div>
       <form id="lookup-form" class="lookup-form">
         <label class="sr-only" for="lookup-id">Student ID</label>
-        <input id="lookup-id" placeholder="Enter your student ID" required>
+        <input id="lookup-id" placeholder="AI230001" pattern="[A-Za-z]{2}[0-9]{6}" required>
         <button class="button button-dark" type="submit">Find my bookings</button>
       </form>
       <div id="account-summary" class="account-summary" hidden></div>
@@ -113,29 +126,39 @@
 
     <section id="driver" class="section driver-section">
       <details class="driver-details">
-        <summary><span><span class="eyebrow">AUTHORIZED STAFF</span><strong>Driver &amp; admin tools</strong></span><span class="details-chevron">+</span></summary>
+        <summary><span><span class="eyebrow">AUTHORIZED STAFF</span><strong>Driver &amp; demo controls</strong></span><span class="details-chevron">+</span></summary>
         <div class="driver-content">
-          <p>After a trip departs, submit the Student IDs who boarded. Any booked student not listed receives a no-show strike.</p>
+          <p>Admin operations use the private API token configured on the backend, not a browser-embedded secret.</p>
           <form id="admin-form" class="admin-form">
             <label>Admin token<input id="admin-token" type="password" autocomplete="off" placeholder="API admin token" required></label>
-            <label>Trip<select id="admin-trip" required><option value="">Select a scheduled trip</option></select></label>
-            <label class="wide-field">Boarded Student IDs <small>Separate IDs with commas. Leave blank if nobody boarded.</small><textarea id="boarded-ids" rows="3" placeholder="AI230001, AI230002"></textarea></label>
-            <button class="button button-primary" type="submit">Process passenger list</button>
+            <label>Departed trip<select id="admin-trip" required><option value="">Select a trip</option></select></label>
+            <label class="wide-field">Boarded Student IDs <small>Comma-separated. Leave blank if nobody boarded.</small><textarea id="boarded-ids" rows="3" placeholder="AI230001, DE230011"></textarea></label>
+            <button class="button button-primary" type="submit">Process attendance</button>
           </form>
           <p id="admin-message" class="form-message" role="status"></p>
+          <div class="clock-controls">
+            <h3>Simulated clock</h3>
+            <button class="button button-dark" type="button" data-clock-seconds="1800">+30 minutes</button>
+            <button class="button button-dark" type="button" data-clock-seconds="7200">+2 hours</button>
+            <button class="button button-dark" type="button" data-clock-seconds="604800">+7 days</button>
+            <label>Date<input id="clock-date" type="date"></label>
+            <label>Time<input id="clock-time" type="time"></label>
+            <button id="clock-set" class="button button-dark" type="button">Set time</button>
+            <button id="reset-demo" class="button button-danger" type="button">Reset demo data</button>
+          </div>
         </div>
       </details>
     </section>
 
     <section class="api-note">
-      <div><strong>Backend connection</strong><p id="backend-help">The GitHub Pages website needs a separately hosted C++ API. Set its HTTPS URL in <code>docs/config.js</code>.</p></div>
+      <div><strong>Project schedule assumptions</strong><p>20-minute frequency and 10–25-minute route durations are configurable classroom assumptions, not a verified official timetable.</p></div>
       <a href="https://github.com/ChuaZheeSong/UTHM-Campus-Bus-Booking-System" target="_blank" rel="noreferrer">Project repository ↗</a>
     </section>
   </main>
 
   <footer class="footer">
     <a class="brand footer-brand" href="#"><span class="brand-mark">U</span><span><strong>UTHM</strong><small>Campus mobility</small></span></a>
-    <span>Universiti Tun Hussein Onn Malaysia · Pagoh</span>
+    <span>Universiti Tun Hussein Onn Malaysia · Parit Raja</span>
     <span>DAE20103 Group Project</span>
   </footer>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
